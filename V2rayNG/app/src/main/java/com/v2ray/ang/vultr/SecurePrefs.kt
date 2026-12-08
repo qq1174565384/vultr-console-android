@@ -22,6 +22,7 @@ object SecurePrefs {
 
     const val KEY_API = "api_key"
     const val KEY_SSH_PRIVATE = "ssh_private"
+    const val KEY_SSH_IMPORTED = "ssh_private_imported"
     const val KEY_SSH_ID = "ssh_key_id"
     const val KEY_SSH_NAME = "ssh_key_name"
     const val KEY_REGION = "region"

@@ -54,6 +54,36 @@ object SshKeyManager {
         return PreparedKey(keyName, pem, id)
     }
 
+    /** 读取用户导入的 Windows 版 SSH 私钥 */
+    fun importedPrivateKey(context: Context): String? =
+        SecurePrefs.getSecret(context, SecurePrefs.KEY_SSH_IMPORTED)
+
+    fun hasImportedKey(context: Context): Boolean =
+        !importedPrivateKey(context).isNullOrBlank()
+
+    /** 导入私钥；成功返回 null，失败返回错误提示 */
+    fun importPrivateKey(context: Context, content: String): String? {
+        val pem = content.trim().replace("\r\n", "\n")
+        if (pem.length < 100 || !pem.contains("PRIVATE KEY")) {
+            return "私钥内容不正确，请选择 vultr_proxy_key 原文件"
+        }
+        val parsed = runCatching {
+            val jsch = JSch()
+            val pair = KeyPair.load(jsch, pem.toByteArray(), null)
+            pair.dispose()
+        }.isSuccess
+        if (!parsed) return "无法识别该私钥格式，请选择 vultr_proxy_key 原文件"
+        SecurePrefs.putSecret(context, SecurePrefs.KEY_SSH_IMPORTED, pem)
+        if (importedPrivateKey(context).isNullOrBlank()) {
+            return "保存私钥失败，请重试"
+        }
+        return null
+    }
+
+    fun clearImportedKey(context: Context) {
+        SecurePrefs.putSecret(context, SecurePrefs.KEY_SSH_IMPORTED, null)
+    }
+
     private fun derivePublicKey(privateKey: String, comment: String): String {
         val jsch = JSch()
         val pair = KeyPair.load(jsch, privateKey.toByteArray(), null)

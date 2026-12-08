@@ -13,7 +13,8 @@ import java.util.concurrent.TimeUnit
 data class VultrAccount(
     @SerializedName("email") val email: String? = null,
     @SerializedName("name") val name: String? = null,
-    @SerializedName("balance") val balance: Double = 0.0
+    @SerializedName("balance") val balance: Double = 0.0,
+    @SerializedName("pending_charges") val pendingCharges: Double = 0.0
 )
 
 data class VultrInstance(

@@ -2,6 +2,7 @@ package com.v2ray.ang.ui.mobile.vultr
 
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,10 +13,13 @@ import com.v2ray.ang.vultr.DeployRepository
 import com.v2ray.ang.vultr.InstanceRegistry
 import com.v2ray.ang.vultr.ProfileImporter
 import com.v2ray.ang.vultr.SecurePrefs
+import com.v2ray.ang.vultr.SshDeployer
+import com.v2ray.ang.vultr.SshKeyManager
 import com.v2ray.ang.vultr.VultrAccount
 import com.v2ray.ang.vultr.VultrApi
 import com.v2ray.ang.vultr.VultrDeployService
 import com.v2ray.ang.vultr.VultrInstance
+import com.v2ray.ang.vultr.VultrRegion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 data class VultrUiState(
     val hasKey: Boolean = false,
@@ -34,6 +39,12 @@ data class VultrUiState(
     val vpnRunning: Boolean = false,
     val autoStart: Boolean = false,
     val remindExit: Boolean = false,
+    val regions: List<VultrRegion> = emptyList(),
+    val regionsLoading: Boolean = false,
+    val region: String = "icn",
+    val importedKey: Boolean = false,
+    val connectingInstanceId: String? = null,
+    val pendingConnectGuid: String? = null,
     val busyInstanceId: String? = null,
     val error: String? = null,
     val message: String? = null
@@ -44,6 +55,16 @@ data class VultrUiState(
 
     val selectedEntry: InstanceRegistry.Entry?
         get() = selectedInstance?.id?.let { mapped[it] }
+
+    /** Vultr 的 balance 为负数时表示可用充值 */
+    val credit: Double
+        get() = abs(account?.balance ?: 0.0)
+
+    val pending: Double
+        get() = account?.pendingCharges ?: 0.0
+
+    val available: Double
+        get() = credit - pending
 }
 
 class VultrViewModel(application: Application) : AndroidViewModel(application) {
@@ -52,7 +73,9 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
         VultrUiState(
             hasKey = !SecurePrefs.getApiKey(application).isNullOrBlank(),
             autoStart = SecurePrefs.getBool(application, SecurePrefs.KEY_AUTO_START),
-            remindExit = SecurePrefs.getBool(application, SecurePrefs.KEY_REMIND_EXIT)
+            remindExit = SecurePrefs.getBool(application, SecurePrefs.KEY_REMIND_EXIT),
+            region = SecurePrefs.getString(application, SecurePrefs.KEY_REGION) ?: "icn",
+            importedKey = SshKeyManager.hasImportedKey(application)
         )
     )
     val state: StateFlow<VultrUiState> = _state.asStateFlow()
@@ -60,7 +83,10 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         DeployRepository.restore(application)
-        if (_state.value.hasKey) refresh()
+        if (_state.value.hasKey) {
+            refresh()
+            loadRegions()
+        }
     }
 
     fun saveKey(input: String) {
@@ -92,6 +118,7 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
                     message = "已连接 Vultr 账户"
                 )
                 refresh()
+                loadRegions()
             } catch (e: Exception) {
                 _state.value = _state.value.copy(loading = false, error = humanError(e))
             }
@@ -131,13 +158,33 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun loadRegions() {
+        val key = SecurePrefs.getApiKey(getApplication()) ?: return
+        if (_state.value.regionsLoading) return
+        viewModelScope.launch {
+            _state.value = _state.value.copy(regionsLoading = true)
+            try {
+                val regions = withContext(Dispatchers.IO) { VultrApi.getRegions(key) }
+                    .sortedWith(compareBy({ it.country ?: "" }, { it.city ?: "" }))
+                _state.value = _state.value.copy(regions = regions, regionsLoading = false)
+            } catch (_: Exception) {
+                _state.value = _state.value.copy(regionsLoading = false)
+            }
+        }
+    }
+
+    fun selectRegion(regionId: String) {
+        SecurePrefs.putString(getApplication(), SecurePrefs.KEY_REGION, regionId)
+        _state.value = _state.value.copy(region = regionId)
+    }
+
     fun selectInstance(instanceId: String) {
         _state.value = _state.value.copy(selectedInstanceId = instanceId)
     }
 
     fun createAndConnect() {
         val context = getApplication<Application>()
-        val region = SecurePrefs.getString(context, SecurePrefs.KEY_REGION) ?: "icn"
+        val region = _state.value.region.takeIf { it.isNotBlank() } ?: "icn"
         try {
             val intent = Intent(context, VultrDeployService::class.java)
                 .setAction(VultrDeployService.ACTION_START)
@@ -149,12 +196,130 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * 连接已有实例：本机有映射直接连接；
+     * 否则尝试用 App 私钥或导入的 Windows 私钥读取服务器上的节点配置。
+     */
+    fun connectExisting(instanceId: String) {
+        if (_state.value.connectingInstanceId != null) return
+        val context = getApplication<Application>()
+        val entry = InstanceRegistry.all(context)[instanceId]
+        val localGuid = entry?.guid?.takeIf {
+            it.isNotBlank() && MmkvManager.decodeServerConfig(it) != null
+        }
+        if (localGuid != null) {
+            _state.value = _state.value.copy(
+                pendingConnectGuid = localGuid,
+                error = null,
+                message = "正在连接…"
+            )
+            return
+        }
+        val instance = _state.value.instances.firstOrNull { it.id == instanceId }
+        if (instance == null) {
+            _state.value = _state.value.copy(error = "实例不存在或已被销毁")
+            return
+        }
+        val ip = instance.mainIp?.takeIf { it.isNotBlank() }
+        if (ip == null) {
+            _state.value = _state.value.copy(error = "实例还没有 IP，请稍后再试")
+            return
+        }
+        viewModelScope.launch {
+            _state.value = _state.value.copy(
+                connectingInstanceId = instanceId,
+                error = null,
+                message = "正在读取节点配置…"
+            )
+            try {
+                val keys = listOfNotNull(
+                    SecurePrefs.getSecret(context, SecurePrefs.KEY_SSH_PRIVATE),
+                    SshKeyManager.importedPrivateKey(context)
+                ).distinct()
+                if (keys.isEmpty()) {
+                    throw IllegalStateException("本机没有可用的 SSH 私钥")
+                }
+                var lastError: Exception? = null
+                var link: String? = null
+                for (key in keys) {
+                    try {
+                        link = withContext(Dispatchers.IO) {
+                            SshDeployer.fetchLink(ip, key)
+                        }
+                        break
+                    } catch (e: Exception) {
+                        lastError = e
+                    }
+                }
+                val nodeLink = link
+                    ?: throw (lastError ?: IllegalStateException("读取不到节点配置"))
+                val remark = "Vultr ${instance.region ?: ""} $ip"
+                val guid = withContext(Dispatchers.IO) {
+                    ProfileImporter.import(context, nodeLink, remark)
+                }
+                InstanceRegistry.put(
+                    context,
+                    instanceId,
+                    InstanceRegistry.Entry(
+                        guid = guid,
+                        ip = ip,
+                        region = instance.region,
+                        label = instance.label,
+                        link = nodeLink
+                    )
+                )
+                _state.value = _state.value.copy(
+                    connectingInstanceId = null,
+                    mapped = InstanceRegistry.all(context),
+                    pendingConnectGuid = guid,
+                    message = "已读取节点，正在连接"
+                )
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(
+                    connectingInstanceId = null,
+                    error = "无法读取该实例的节点：请导入 Windows 私钥（vultr_proxy_key），或改用粘贴 vless 链接。\n" +
+                        (e.message?.take(120) ?: "SSH 连接失败")
+                )
+            }
+        }
+    }
+
+    fun consumePendingConnect() {
+        if (_state.value.pendingConnectGuid != null) {
+            _state.value = _state.value.copy(pendingConnectGuid = null)
+        }
+    }
+
+    /** 导入 Windows 版 SSH 私钥；成功返回 null */
+    fun importSshKey(content: String): String? {
+        val error = SshKeyManager.importPrivateKey(getApplication(), content)
+        _state.value = if (error == null) {
+            _state.value.copy(
+                importedKey = true,
+                error = null,
+                message = "SSH 私钥已导入，可读取已有实例的节点"
+            )
+        } else {
+            _state.value.copy(error = error)
+        }
+        return error
+    }
+
+    fun clearImportedKey() {
+        SshKeyManager.clearImportedKey(getApplication())
+        _state.value = _state.value.copy(
+            importedKey = false,
+            message = "已删除导入的 SSH 私钥"
+        )
+    }
+
     /** 自动启动时优先连接已存在的本机实例，没有则新建。 */
     fun autoConnectGuid(): String? {
         val context = getApplication<Application>()
         val mapped = InstanceRegistry.all(context)
         val preferred = _state.value.selectedInstanceId?.let { mapped[it] }
-        return (preferred ?: mapped.values.firstOrNull())?.guid?.takeIf { it.isNotBlank() }
+        return (preferred ?: mapped.values.firstOrNull())?.guid
+            ?.takeIf { it.isNotBlank() && MmkvManager.decodeServerConfig(it) != null }
     }
 
     fun disconnect() {
@@ -267,8 +432,31 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
         val text = link.trim()
         if (text.isEmpty()) return null
         return try {
-            val guid = ProfileImporter.import(getApplication(), text, "导入的节点")
-            _state.value = _state.value.copy(message = "已导入节点，开始连接")
+            val context = getApplication<Application>()
+            val guid = ProfileImporter.import(context, text, "导入的节点")
+            // 按链接中的 IP 自动关联到云实例，便于后续直接连接
+            val host = runCatching { Uri.parse(text).host }.getOrNull()
+            val instance = _state.value.instances.firstOrNull {
+                it.mainIp != null && it.mainIp == host
+            }
+            if (instance != null && instance.id != null) {
+                val instanceId = instance.id
+                InstanceRegistry.put(
+                    context,
+                    instanceId,
+                    InstanceRegistry.Entry(
+                        guid = guid,
+                        ip = instance.mainIp,
+                        region = instance.region,
+                        label = instance.label,
+                        link = text
+                    )
+                )
+            }
+            _state.value = _state.value.copy(
+                message = "已导入节点，开始连接",
+                mapped = InstanceRegistry.all(context)
+            )
             guid
         } catch (e: Exception) {
             _state.value = _state.value.copy(error = "导入失败：${e.message}")

@@ -8,6 +8,7 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
@@ -18,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.core.LauncherManager
+import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.ui.mobile.base.BaseComponentActivity
 
@@ -25,6 +27,24 @@ class VultrActivity : BaseComponentActivity() {
 
     private val viewModel: VultrViewModel by viewModels()
     private var pendingAction: (() -> Unit)? = null
+    private var pendingImportInstance: String? = null
+
+    private val keyPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val text = runCatching {
+                contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            if (text.isNullOrBlank()) {
+                Toast.makeText(this, "读取私钥文件失败", Toast.LENGTH_SHORT).show()
+            } else if (viewModel.importSshKey(text) == null) {
+                val instanceId = pendingImportInstance
+                if (instanceId != null) viewModel.connectExisting(instanceId)
+            }
+        }
+        pendingImportInstance = null
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,7 +72,7 @@ class VultrActivity : BaseComponentActivity() {
         var autoTriggered by rememberSaveable { mutableStateOf(false) }
         var exitAfterDestroy by rememberSaveable { mutableStateOf(false) }
 
-        // 启动立即创建并连接：只在进入页面后触发一次
+        // 启动立即创建并连接：App 启动进入控制台后触发一次
         LaunchedEffect(
             state.hasKey,
             state.loading,
@@ -80,6 +100,13 @@ class VultrActivity : BaseComponentActivity() {
             }
         }
 
+        // 读取已有实例节点成功后，自动启动 VPN
+        LaunchedEffect(state.pendingConnectGuid) {
+            val guid = state.pendingConnectGuid ?: return@LaunchedEffect
+            startTunnel(guid, state.vpnRunning)
+            viewModel.consumePendingConnect()
+        }
+
         // 销毁并退出：等销毁完成且实例清空后关闭页面
         LaunchedEffect(exitAfterDestroy, state.loading, state.instances) {
             if (exitAfterDestroy && !state.loading && state.instances.isEmpty()) {
@@ -90,8 +117,8 @@ class VultrActivity : BaseComponentActivity() {
         VultrScreen(
             state = state,
             deploy = deploy,
-            onBack = { finish() },
             onRefresh = viewModel::refresh,
+            onExit = { finish() },
             onSaveKey = viewModel::saveKey,
             onClearKey = viewModel::clearKey,
             onDelete = viewModel::deleteInstance,
@@ -105,21 +132,39 @@ class VultrActivity : BaseComponentActivity() {
             onCreate = { withVpnPermission { viewModel.createAndConnect() } },
             onDisconnect = viewModel::disconnect,
             onSelectInstance = viewModel::selectInstance,
+            onSelectRegion = viewModel::selectRegion,
             onToggleAutoStart = viewModel::setAutoStart,
             onToggleRemindExit = viewModel::setRemindExit,
-            onCancelDeploy = viewModel::cancelDeploy,
-            onDismissDeploy = viewModel::dismissDeploy,
+            onConnectExisting = { instanceId ->
+                viewModel.connectExisting(instanceId)
+            },
             onImportLink = { link ->
                 viewModel.importLink(link)?.let { guid ->
-                    withVpnPermission { LauncherManager.startService(this, guid) }
+                    startTunnel(guid, state.vpnRunning)
                 }
             },
-            onConnect = { instanceId ->
-                viewModel.guidFor(instanceId)?.let { guid ->
-                    withVpnPermission { LauncherManager.startService(this, guid) }
-                }
-            }
+            onPickPrivateKey = { instanceId ->
+                pendingImportInstance = instanceId
+                keyPicker.launch(arrayOf("*/*"))
+            },
+            onClearImportedKey = viewModel::clearImportedKey,
+            onCancelDeploy = viewModel::cancelDeploy,
+            onDismissDeploy = viewModel::dismissDeploy
         )
+    }
+
+    /** 启动或切换节点：已连接且实例不同时先重启内核 */
+    private fun startTunnel(guid: String, running: Boolean) {
+        withVpnPermission {
+            if (running && MmkvManager.getSelectServer() != guid) {
+                MmkvManager.setSelectServer(guid)
+                LauncherManager.restartServiceOrStart(this) {
+                    LauncherManager.startService(this, guid)
+                }
+            } else {
+                LauncherManager.startService(this, guid)
+            }
+        }
     }
 
     private fun withVpnPermission(action: () -> Unit) {

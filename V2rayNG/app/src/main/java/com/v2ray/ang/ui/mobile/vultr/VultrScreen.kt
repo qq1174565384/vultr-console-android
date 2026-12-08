@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,7 +16,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -40,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,8 +58,8 @@ import java.util.Locale
 fun VultrScreen(
     state: VultrUiState,
     deploy: DeployRepository.State,
-    onBack: () -> Unit,
     onRefresh: () -> Unit,
+    onExit: () -> Unit,
     onSaveKey: (String) -> Unit,
     onClearKey: () -> Unit,
     onDelete: (String) -> Unit,
@@ -66,12 +70,15 @@ fun VultrScreen(
     onCreate: () -> Unit,
     onDisconnect: () -> Unit,
     onSelectInstance: (String) -> Unit,
+    onSelectRegion: (String) -> Unit,
     onToggleAutoStart: (Boolean) -> Unit,
     onToggleRemindExit: (Boolean) -> Unit,
-    onCancelDeploy: () -> Unit,
-    onDismissDeploy: () -> Unit,
+    onConnectExisting: (String) -> Unit,
     onImportLink: (String) -> Unit,
-    onConnect: (String) -> Unit
+    onPickPrivateKey: (String?) -> Unit,
+    onClearImportedKey: () -> Unit,
+    onCancelDeploy: () -> Unit,
+    onDismissDeploy: () -> Unit
 ) {
     var showKeyDialog by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
@@ -79,6 +86,17 @@ fun VultrScreen(
     var showImportDialog by remember { mutableStateOf(false) }
     var showExitDialog by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<VultrInstance?>(null) }
+    // 需要读取节点配置的实例：弹窗提供“导入私钥 / 粘贴链接”
+    var needKeyFor by remember { mutableStateOf<String?>(null) }
+
+    val connectInstance: (String) -> Unit = { id ->
+        val mapped = state.mapped[id] != null
+        if (!mapped && !state.importedKey) {
+            needKeyFor = id
+        } else {
+            onConnectExisting(id)
+        }
+    }
 
     BackHandler(enabled = state.remindExit && state.instances.isNotEmpty()) {
         showExitDialog = true
@@ -88,22 +106,30 @@ fun VultrScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text("Vultr控制台", style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            "按小时计费 · 销毁即停",
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
-                },
-                navigationIcon = {
-                    TextButton(onClick = {
-                        if (state.remindExit && state.instances.isNotEmpty()) {
-                            showExitDialog = true
-                        } else {
-                            onBack()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .background(
+                                    MaterialTheme.colorScheme.primary,
+                                    RoundedCornerShape(10.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "V",
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleLarge
+                            )
                         }
-                    }) { Text("返回") }
+                        Column(modifier = Modifier.padding(start = 10.dp)) {
+                            Text("Vultr控制台", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                "按小时计费 · 销毁即停",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
                 },
                 actions = {
                     if (state.hasKey) {
@@ -146,33 +172,48 @@ fun VultrScreen(
                         onCancel = onCancelDeploy,
                         onDismiss = onDismissDeploy
                     )
-                    AccountCard(
+                    BalanceCard(
                         state = state,
                         onChangeKey = { showKeyDialog = true },
                         onClearKey = { showClearDialog = true }
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ServerStatCard(
+                            state = state,
+                            modifier = Modifier.weight(1f)
+                        )
+                        ProxyStatCard(
+                            state = state,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     ConnectionCard(
                         state = state,
                         onCreate = onCreate,
+                        onConnectSelected = {
+                            state.selectedInstance?.id?.let { connectInstance(it) }
+                        },
                         onDisconnect = onDisconnect,
                         onSelectInstance = onSelectInstance,
+                        onSelectRegion = onSelectRegion,
                         onDeleteSelected = { pendingDelete = state.selectedInstance }
                     )
                     AutomationCard(
                         autoStart = state.autoStart,
                         remindExit = state.remindExit,
-                        onAutoStart = { onToggleAutoStart(it) },
-                        onRemindExit = { onToggleRemindExit(it) }
+                        onAutoStart = onToggleAutoStart,
+                        onRemindExit = onToggleRemindExit
                     )
                     NodeConfigCard(
-                        entry = state.selectedEntry,
-                        onConnect = onConnect,
-                        onImport = { showImportDialog = true }
+                        state = state,
+                        onImport = { showImportDialog = true },
+                        onPickPrivateKey = { onPickPrivateKey(null) },
+                        onClearImportedKey = onClearImportedKey
                     )
                     InstanceSection(
                         state = state,
                         onDelete = { pendingDelete = it },
-                        onConnect = onConnect,
+                        onConnect = { connectInstance(it) },
                         onDeleteAll = { showDeleteAllDialog = true }
                     )
                     Spacer(Modifier.height(8.dp))
@@ -245,9 +286,42 @@ fun VultrScreen(
                 Row {
                     TextButton(onClick = {
                         showExitDialog = false
-                        onBack()
+                        onExit()
                     }) { Text("保留并退出") }
                     TextButton(onClick = { showExitDialog = false }) { Text("取消") }
+                }
+            }
+        )
+    }
+    needKeyFor?.let { instanceId ->
+        AlertDialog(
+            onDismissRequest = { needKeyFor = null },
+            title = { Text("连接已有实例") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "该实例不是本机创建的，需要读取服务器上的节点配置。"
+                    )
+                    Text(
+                        "方式一：导入 Windows 控制台目录下的 vultr_proxy_key，自动读取。\n" +
+                            "方式二：从 Windows 控制台复制节点链接，粘贴导入。",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    needKeyFor = null
+                    onPickPrivateKey(instanceId)
+                }) { Text("导入私钥") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        needKeyFor = null
+                        showImportDialog = true
+                    }) { Text("粘贴链接") }
+                    TextButton(onClick = { needKeyFor = null }) { Text("取消") }
                 }
             }
         )
@@ -353,7 +427,7 @@ private fun DeployCard(
 }
 
 @Composable
-private fun AccountCard(
+private fun BalanceCard(
     state: VultrUiState,
     onChangeKey: () -> Unit,
     onClearKey: () -> Unit
@@ -366,20 +440,34 @@ private fun AccountCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("账户余额", style = MaterialTheme.typography.labelMedium)
+                    Text("可用额度", style = MaterialTheme.typography.labelMedium)
                     Text(
-                        "$" + String.format(Locale.US, "%.2f", state.account?.balance ?: 0.0),
-                        style = MaterialTheme.typography.headlineSmall
+                        money(state.available),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = if (state.available < 0) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(state.account?.email ?: "-", style = MaterialTheme.typography.bodySmall)
                     Text(
-                        "实例 ${state.instances.size} 台",
+                        "充值 ${money(state.credit)}",
                         style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "未结 ${money(state.pending)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
+            Text(
+                state.account?.email ?: "-",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onChangeKey) { Text("更换 Key") }
                 TextButton(onClick = onClearKey) {
@@ -391,22 +479,141 @@ private fun AccountCard(
 }
 
 @Composable
+private fun ServerStatCard(
+    state: VultrUiState,
+    modifier: Modifier = Modifier
+) {
+    val instance = state.selectedInstance
+    Card(modifier = modifier) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text("当前服务器", style = MaterialTheme.typography.labelMedium)
+            Text(
+                statusText(instance?.status),
+                style = MaterialTheme.typography.titleMedium,
+                color = if (instance?.status == "active") {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+            Text(
+                instance?.mainIp ?: "—",
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                regionName(state, instance?.region),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProxyStatCard(
+    state: VultrUiState,
+    modifier: Modifier = Modifier
+) {
+    Card(modifier = modifier) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text("代理状态", style = MaterialTheme.typography.labelMedium)
+            Text(
+                if (state.vpnRunning) "运行中" else "已关闭",
+                style = MaterialTheme.typography.titleMedium,
+                color = if (state.vpnRunning) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+            Text(
+                "系统 VPN",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(
+                if (state.vpnRunning) "流量已接管" else "点“只开代理”启动",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
 private fun ConnectionCard(
     state: VultrUiState,
     onCreate: () -> Unit,
+    onConnectSelected: () -> Unit,
     onDisconnect: () -> Unit,
     onSelectInstance: (String) -> Unit,
+    onSelectRegion: (String) -> Unit,
     onDeleteSelected: () -> Unit
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var instanceExpanded by remember { mutableStateOf(false) }
+    var regionExpanded by remember { mutableStateOf(false) }
     val selected = state.selectedInstance
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("连接控制", style = MaterialTheme.typography.titleMedium)
+            Text("创建实例、开关本地代理或销毁服务器", style = MaterialTheme.typography.bodySmall)
+
+            Text("机房", style = MaterialTheme.typography.labelMedium)
+            Box {
+                OutlinedButton(
+                    onClick = { regionExpanded = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        regionName(state, state.region),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text("▾")
+                }
+                DropdownMenu(
+                    expanded = regionExpanded,
+                    onDismissRequest = { regionExpanded = false }
+                ) {
+                    if (state.regionsLoading) {
+                        DropdownMenuItem(
+                            text = { Text("加载中…") },
+                            onClick = {}
+                        )
+                    }
+                    state.regions.forEach { region ->
+                        val id = region.id ?: return@forEach
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    regionName(state, id),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            onClick = {
+                                regionExpanded = false
+                                onSelectRegion(id)
+                            }
+                        )
+                    }
+                }
+            }
+
             Text("连接实例", style = MaterialTheme.typography.labelMedium)
             Box {
                 OutlinedButton(
-                    onClick = { expanded = true },
+                    onClick = { instanceExpanded = true },
                     enabled = state.instances.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -421,8 +628,8 @@ private fun ConnectionCard(
                     Text("▾")
                 }
                 DropdownMenu(
-                    expanded = expanded,
-                    onDismissRequest = { expanded = false }
+                    expanded = instanceExpanded,
+                    onDismissRequest = { instanceExpanded = false }
                 ) {
                     state.instances.forEach { instance ->
                         val id = instance.id ?: return@forEach
@@ -435,21 +642,33 @@ private fun ConnectionCard(
                                 )
                             },
                             onClick = {
-                                expanded = false
+                                instanceExpanded = false
                                 onSelectInstance(id)
                             }
                         )
                     }
                 }
             }
+
+            Button(onClick = onCreate, modifier = Modifier.fillMaxWidth()) {
+                Text("创建并连接")
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onCreate, modifier = Modifier.weight(1f)) {
-                    Text("创建并连接")
+                OutlinedButton(
+                    onClick = onConnectSelected,
+                    enabled = selected != null && state.connectingInstanceId == null,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        if (state.connectingInstanceId != null) "读取中…" else "只开代理"
+                    )
                 }
-                if (state.vpnRunning) {
-                    OutlinedButton(onClick = onDisconnect, modifier = Modifier.weight(1f)) {
-                        Text("断开")
-                    }
+                OutlinedButton(
+                    onClick = onDisconnect,
+                    enabled = state.vpnRunning,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("只关代理")
                 }
             }
             OutlinedButton(
@@ -478,6 +697,7 @@ private fun AutomationCard(
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("自动化", style = MaterialTheme.typography.titleMedium)
+            Text("忘记关闭时自动止损", style = MaterialTheme.typography.bodySmall)
             SwitchRow(
                 title = "启动立即创建并连接",
                 desc = "打开 App 自动创建实例并连接",
@@ -486,7 +706,7 @@ private fun AutomationCard(
             )
             SwitchRow(
                 title = "退出提醒销毁服务器",
-                desc = "返回键退出时提示销毁，避免继续计费",
+                desc = "退出时提示销毁，避免继续计费",
                 checked = remindExit,
                 onCheckedChange = onRemindExit
             )
@@ -519,12 +739,14 @@ private fun SwitchRow(
 
 @Composable
 private fun NodeConfigCard(
-    entry: InstanceRegistry.Entry?,
-    onConnect: (String) -> Unit,
-    onImport: () -> Unit
+    state: VultrUiState,
+    onImport: () -> Unit,
+    onPickPrivateKey: () -> Unit,
+    onClearImportedKey: () -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val entry = state.selectedEntry
     Card(modifier = Modifier.fillMaxWidth()) {
         Column {
             Row(
@@ -561,10 +783,6 @@ private fun NodeConfigCard(
                             TextButton(onClick = {
                                 copyText(context, link, "节点链接已复制")
                             }) { Text("复制链接") }
-                            val guid = current.guid
-                            if (!guid.isNullOrBlank()) {
-                                TextButton(onClick = { onConnect(guid) }) { Text("连接") }
-                            }
                         }
                     } else {
                         Text(
@@ -572,7 +790,24 @@ private fun NodeConfigCard(
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
-                    TextButton(onClick = onImport) { Text("导入 vless 链接") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = onPickPrivateKey) {
+                            Text(if (state.importedKey) "重新导入私钥" else "导入 Windows 私钥")
+                        }
+                        if (state.importedKey) {
+                            TextButton(onClick = onClearImportedKey) {
+                                Text("删除私钥", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                    if (state.importedKey) {
+                        Text(
+                            "已导入 Windows 私钥，可直接连接已有实例。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    TextButton(onClick = onImport) { Text("粘贴 vless 链接") }
                 }
             }
         }
@@ -591,7 +826,14 @@ private fun InstanceSection(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("云端实例", style = MaterialTheme.typography.titleMedium)
+            Column {
+                Text("云端实例", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "共 ${state.instances.size} 台 · 销毁后立即停止计费",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Spacer(Modifier.weight(1f))
             if (state.instances.isNotEmpty()) {
                 TextButton(onClick = onDeleteAll) {
@@ -607,9 +849,12 @@ private fun InstanceSection(
         } else {
             state.instances.forEach { instance ->
                 InstanceCard(
+                    state = state,
                     instance = instance,
                     entry = instance.id?.let { state.mapped[it] },
                     busy = state.busyInstanceId != null && state.busyInstanceId == instance.id,
+                    connecting = state.connectingInstanceId != null &&
+                        state.connectingInstanceId == instance.id,
                     onDelete = { onDelete(instance) },
                     onConnect = { instance.id?.let(onConnect) }
                 )
@@ -620,9 +865,11 @@ private fun InstanceSection(
 
 @Composable
 private fun InstanceCard(
+    state: VultrUiState,
     instance: VultrInstance,
     entry: InstanceRegistry.Entry?,
     busy: Boolean,
+    connecting: Boolean,
     onDelete: () -> Unit,
     onConnect: () -> Unit
 ) {
@@ -649,7 +896,7 @@ private fun InstanceCard(
                 )
             }
             Text(
-                "${instance.mainIp ?: "IP 获取中"} · ${instance.region ?: "-"} · ${instance.plan ?: "-"}",
+                "${instance.mainIp ?: "IP 获取中"} · ${regionName(state, instance.region)} · ${instance.plan ?: "-"}",
                 style = MaterialTheme.typography.bodySmall
             )
             if (entry != null) {
@@ -668,8 +915,11 @@ private fun InstanceCard(
                         copyText(context, value, "节点链接已复制")
                     }) { Text("复制链接") }
                 }
-                if (entry?.guid != null) {
-                    TextButton(onClick = onConnect) { Text("连接") }
+                TextButton(
+                    onClick = onConnect,
+                    enabled = instance.status == "active" && !connecting && state.connectingInstanceId == null
+                ) {
+                    Text(if (connecting) "读取中…" else "连接")
                 }
                 OutlinedButton(onClick = onDelete, enabled = !busy) {
                     Text(
@@ -691,7 +941,7 @@ private fun ImportDialog(
     var text by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("导入 vless 链接") },
+        title = { Text("粘贴 vless 链接") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(
@@ -806,13 +1056,25 @@ private fun ConfirmDialog(
     )
 }
 
+private fun money(value: Double): String = "$" + String.format(Locale.US, "%.2f", value)
+
+private fun regionName(state: VultrUiState, regionId: String?): String {
+    if (regionId.isNullOrBlank()) return "—"
+    val region = state.regions.firstOrNull { it.id == regionId }
+    val text = listOfNotNull(
+        region?.country?.takeIf { it.isNotBlank() },
+        region?.city?.takeIf { it.isNotBlank() }
+    ).joinToString(" · ")
+    return if (text.isBlank()) regionId else "$text ($regionId)"
+}
+
 private fun statusText(status: String?): String = when (status) {
     "active" -> "运行中"
     "pending" -> "创建中"
     "installing" -> "安装中"
     "stopped" -> "已关机"
     "suspended" -> "已暂停"
-    else -> status ?: "未知"
+    else -> status ?: "—"
 }
 
 private fun readClipboard(context: Context): String? {

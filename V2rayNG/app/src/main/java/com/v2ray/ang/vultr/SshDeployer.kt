@@ -87,6 +87,38 @@ object SshDeployer {
         }
     }
 
+    /**
+     * 读取已有实例上的 vless 节点链接（Windows 版部署的实例同样适用）。
+     * 优先 SFTP 读取 vless-link.txt，失败再用 shell cat 兜底。
+     */
+    fun fetchLink(host: String, privateKeyPem: String): String {
+        val jsch = JSch()
+        jsch.addIdentity("vultr-fetch", privateKeyPem.toByteArray(), null, null)
+        val session = jsch.getSession("root", host, 22)
+        session.setConfig("StrictHostKeyChecking", "no")
+        session.setServerAliveInterval(15000)
+        session.connect(20000)
+        try {
+            val sftp = session.openChannel("sftp") as ChannelSftp
+            sftp.connect(8000)
+            try {
+                val link = readFile(sftp, "/root/proxy-client/vless-link.txt")
+                    ?.lineSequence()?.map { it.trim() }
+                    ?.firstOrNull { it.startsWith("vless://") }
+                if (!link.isNullOrBlank()) return link
+            } finally {
+                runCatching { sftp.disconnect() }
+            }
+            val output = exec(session, "cat /root/proxy-client/vless-link.txt 2>/dev/null")
+            val link = output.lineSequence().map { it.trim() }
+                .firstOrNull { it.startsWith("vless://") }
+            if (!link.isNullOrBlank()) return link
+            throw DeployException("实例上没有找到节点配置，可能不是由本工具部署的")
+        } finally {
+            runCatching { session.disconnect() }
+        }
+    }
+
     private fun uploadScript(context: Context, session: Session) {
         val bytes = context.assets.open("deploy-server.sh").use { it.readBytes() }
         val sftp = session.openChannel("sftp") as ChannelSftp
