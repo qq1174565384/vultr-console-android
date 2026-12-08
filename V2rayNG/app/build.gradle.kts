@@ -18,8 +18,8 @@ android {
         applicationId = "com.proxygw.vultrconsole"
         minSdk = 24
         targetSdk = 37
-        versionCode = 4
-        versionName = "1.1.0"
+        versionCode = 5
+        versionName = "1.1.1"
 
         val abiFilterList = (properties["ABI_FILTERS"] as? String)?.split(';')
         splits {
@@ -196,6 +196,8 @@ dependencies {
     implementation(libs.gson)
     implementation(libs.okhttp)
     implementation(libs.jsch)
+    // JSch 的 Ed25519/OpenSSH 私钥支持依赖 BouncyCastle
+    implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
 
     // Reactive and Utility Libraries
     implementation(libs.kotlinx.coroutines.android)
