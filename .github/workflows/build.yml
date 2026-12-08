@@ -144,5 +144,5 @@ jobs:
           file: release-files/*.apk
           file_glob: true
           tag: ${{ inputs.release_tag }}
-          release_name: Vultr 控制台 ${{ inputs.release_tag }}
+          release_name: Vultr控制台 ${{ inputs.release_tag }}
           overwrite: true
