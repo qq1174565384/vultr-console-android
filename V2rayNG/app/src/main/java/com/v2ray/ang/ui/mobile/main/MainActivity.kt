@@ -43,6 +43,7 @@ import com.v2ray.ang.ui.mobile.server.ServerTrojanActivity
 import com.v2ray.ang.ui.mobile.server.ServerVlessActivity
 import com.v2ray.ang.ui.mobile.server.ServerVmessActivity
 import com.v2ray.ang.ui.mobile.server.ServerWireguardActivity
+import com.v2ray.ang.ui.mobile.vultr.VultrActivity
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import com.v2ray.ang.vm.MainViewModel
@@ -136,6 +137,7 @@ open class MainActivity : HelperBaseComponentActivity() {
 
     private fun navigateTo(destination: MainDestination) {
         val intent = when (destination) {
+            MainDestination.Vultr -> Intent(this, VultrActivity::class.java)
             MainDestination.Subscriptions -> Intent(this, SubSettingActivity::class.java)
             MainDestination.PerAppProxy -> Intent(this, PerAppProxyActivity::class.java)
             MainDestination.Routing -> Intent(this, RoutingSettingActivity::class.java)

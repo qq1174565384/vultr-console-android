@@ -195,6 +195,7 @@ dependencies {
     implementation(libs.mmkv.static)
     implementation(libs.gson)
     implementation(libs.okhttp)
+    implementation(libs.jsch)
 
     // Reactive and Utility Libraries
     implementation(libs.kotlinx.coroutines.android)
