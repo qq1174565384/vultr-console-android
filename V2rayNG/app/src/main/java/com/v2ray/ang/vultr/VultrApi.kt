@@ -25,7 +25,8 @@ data class VultrInstance(
     @SerializedName("region") val region: String? = null,
     @SerializedName("plan") val plan: String? = null,
     @SerializedName("os") val os: String? = null,
-    @SerializedName("date_created") val dateCreated: String? = null
+    @SerializedName("date_created") val dateCreated: String? = null,
+    @SerializedName("tags") val tags: List<String>? = null
 )
 
 data class VultrPlan(
@@ -119,6 +120,14 @@ object VultrApi {
 
     fun deleteInstance(key: String, id: String) {
         request(key, "DELETE", "/instances/$id")
+    }
+
+    /** 覆盖实例标签（Vultr PATCH 的 tags 是整体替换） */
+    fun updateInstanceTags(key: String, id: String, tags: List<String>) {
+        val body = JsonObject().apply {
+            add("tags", com.google.gson.JsonArray().apply { tags.forEach { add(it) } })
+        }
+        request(key, "PATCH", "/instances/$id", body)
     }
 
     fun getPlans(key: String): List<VultrPlan> =

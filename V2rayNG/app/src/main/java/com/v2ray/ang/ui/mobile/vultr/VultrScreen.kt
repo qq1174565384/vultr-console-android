@@ -91,7 +91,8 @@ fun VultrScreen(
     var pendingDelete by remember { mutableStateOf<VultrInstance?>(null) }
     val selectedId = state.selectedInstance?.id
     val canConnectSelected = selectedId != null &&
-        (state.mapped[selectedId] != null || state.importedKey)
+        (state.mapped[selectedId] != null || state.importedKey ||
+            state.portable.contains(selectedId))
 
     BackHandler(enabled = state.remindExit && state.instances.isNotEmpty()) {
         showExitDialog = true
@@ -838,11 +839,13 @@ private fun InstanceSection(
         } else {
             state.instances.forEach { instance ->
                 val entry = instance.id?.let { state.mapped[it] }
+                val portable = instance.id != null && state.portable.contains(instance.id)
                 InstanceCard(
                     state = state,
                     instance = instance,
                     entry = entry,
-                    readable = entry != null || state.importedKey,
+                    portable = portable,
+                    readable = entry != null || portable || state.importedKey,
                     busy = state.busyInstanceId != null && state.busyInstanceId == instance.id,
                     connecting = state.connectingInstanceId != null &&
                         state.connectingInstanceId == instance.id,
@@ -859,6 +862,7 @@ private fun InstanceCard(
     state: VultrUiState,
     instance: VultrInstance,
     entry: InstanceRegistry.Entry?,
+    portable: Boolean,
     readable: Boolean,
     busy: Boolean,
     connecting: Boolean,
@@ -894,6 +898,12 @@ private fun InstanceCard(
             if (entry != null) {
                 Text(
                     "本机已有对应节点，可直接连接",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            } else if (portable) {
+                Text(
+                    "节点已写入实例标签，任何设备可直接连接（跨设备）",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )

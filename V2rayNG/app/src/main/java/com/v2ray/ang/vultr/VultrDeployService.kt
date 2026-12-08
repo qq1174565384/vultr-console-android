@@ -160,6 +160,25 @@ class VultrDeployService : Service() {
                 )
             )
 
+            // 把节点写入实例标签，其它设备（Windows/安卓）用同一 API Key 即可直接连接
+            setStep("写入实例标签", "供其它设备直接读取")
+            runCatching {
+                val node = PortableProfile.fromLink(link, ip)
+                if (node != null) {
+                    withContext(Dispatchers.IO) {
+                        VultrApi.updateInstanceTags(
+                            key,
+                            instanceId,
+                            PortableProfile.mergeTags(emptyList(), node)
+                        )
+                    }
+                }
+            }.onSuccess {
+                setStep("写入实例标签", "已写入，可跨设备连接")
+            }.onFailure {
+                setStep("写入实例标签", "跳过：${it.message?.take(40) ?: "写入失败"}")
+            }
+
             if (connect) {
                 setStep("启动 VPN", "正在连接 $ip")
                 val startOk = withContext(Dispatchers.Main) {

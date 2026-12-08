@@ -16,6 +16,7 @@ import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.util.Utils
 import com.v2ray.ang.vultr.DeployRepository
 import com.v2ray.ang.vultr.InstanceRegistry
+import com.v2ray.ang.vultr.PortableProfile
 import com.v2ray.ang.vultr.ProfileImporter
 import com.v2ray.ang.vultr.SecurePrefs
 import com.v2ray.ang.vultr.SshDeployer
@@ -46,6 +47,8 @@ data class VultrUiState(
     val instances: List<VultrInstance> = emptyList(),
     val selectedInstanceId: String? = null,
     val mapped: Map<String, InstanceRegistry.Entry> = emptyMap(),
+    /** 实例标签里带可跨设备读取的节点，无需本机 SSH 私钥 */
+    val portable: Set<String> = emptySet(),
     val vpnRunning: Boolean = false,
     val autoStart: Boolean = false,
     val remindExit: Boolean = false,
@@ -213,9 +216,13 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val sorted = instances.sortedByDescending { it.dateCreated ?: "" }
                 val mapped = InstanceRegistry.all(getApplication())
+                val portable = sorted
+                    .filter { PortableProfile.decode(it.tags) != null }
+                    .mapNotNull { it.id }
+                    .toSet()
                 val current = _state.value.selectedInstanceId
                 val selected = current?.takeIf { id -> sorted.any { it.id == id } }
-                    ?: sorted.firstOrNull { mapped.containsKey(it.id) }?.id
+                    ?: sorted.firstOrNull { mapped.containsKey(it.id) || portable.contains(it.id) }?.id
                     ?: sorted.firstOrNull()?.id
                 _state.value = _state.value.copy(
                     loading = false,
@@ -223,6 +230,7 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
                     account = account,
                     instances = sorted,
                     mapped = mapped,
+                    portable = portable,
                     selectedInstanceId = selected
                 )
                 MessageHelper.sendMsg2Service(
@@ -293,11 +301,16 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * 连接已有实例：本机有映射直接连接；
-     * 否则尝试用 App 私钥或导入的 Windows 私钥读取服务器上的节点配置。
+     * 其次读实例标签（任意设备可读）；最后才用本机私钥 SSH 读取并回写标签。
      */
     fun connectExisting(instanceId: String) {
         if (_state.value.connectingInstanceId != null) return
         val context = getApplication<Application>()
+        val instance = _state.value.instances.firstOrNull { it.id == instanceId }
+        if (instance == null) {
+            _state.value = _state.value.copy(error = "实例不存在或已被销毁")
+            return
+        }
         val entry = InstanceRegistry.all(context)[instanceId]
         val localGuid = entry?.guid?.takeIf {
             it.isNotBlank() && MmkvManager.decodeServerConfig(it) != null
@@ -309,11 +322,8 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
                 error = null,
                 message = "正在连接…"
             )
-            return
-        }
-        val instance = _state.value.instances.firstOrNull { it.id == instanceId }
-        if (instance == null) {
-            _state.value = _state.value.copy(error = "实例不存在或已被销毁")
+            // 老实例首次连接时补写标签，之后其它设备无需私钥
+            viewModelScope.launch { publishPortableTags(instance, entry?.link) }
             return
         }
         val ip = instance.mainIp?.takeIf { it.isNotBlank() }
@@ -321,6 +331,51 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
             _state.value = _state.value.copy(error = "实例还没有 IP，请稍后再试")
             return
         }
+
+        // 实例标签里已有节点：任何设备只要有同一个 API Key 就能直接连接
+        val portableNode = PortableProfile.decode(instance.tags)
+        if (portableNode != null) {
+            viewModelScope.launch {
+                _state.value = _state.value.copy(
+                    connectingInstanceId = instanceId,
+                    error = null,
+                    message = "正在从实例标签读取节点…"
+                )
+                try {
+                    val nodeLink = PortableProfile.toLink(portableNode.copy(ip = ip))
+                    val remark = "Vultr ${instance.region ?: ""} $ip"
+                    val guid = withContext(Dispatchers.IO) {
+                        ProfileImporter.import(context, nodeLink, remark)
+                    }
+                    InstanceRegistry.put(
+                        context,
+                        instanceId,
+                        InstanceRegistry.Entry(
+                            guid = guid,
+                            ip = ip,
+                            region = instance.region,
+                            label = instance.label,
+                            link = nodeLink
+                        )
+                    )
+                    addLog("连接：已从实例标签读取节点（跨设备）")
+                    _state.value = _state.value.copy(
+                        connectingInstanceId = null,
+                        mapped = InstanceRegistry.all(context),
+                        pendingConnectGuid = guid,
+                        message = "已读取节点，正在连接"
+                    )
+                } catch (e: Exception) {
+                    addLog("连接失败：${e.message?.take(80) ?: "标签解析失败"}")
+                    _state.value = _state.value.copy(
+                        connectingInstanceId = null,
+                        error = "实例标签中的节点无法导入：${e.message?.take(120) ?: "未知错误"}"
+                    )
+                }
+            }
+            return
+        }
+
         viewModelScope.launch {
             _state.value = _state.value.copy(
                 connectingInstanceId = instanceId,
@@ -370,6 +425,8 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
                         link = nodeLink
                     )
                 )
+                // 回写实例标签，之后任意设备无需 SSH 私钥即可连接
+                publishPortableTags(instance, nodeLink)
                 addLog("连接：节点读取成功")
                 _state.value = _state.value.copy(
                     connectingInstanceId = null,
@@ -385,6 +442,28 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
                         (e.message?.take(120) ?: "SSH 连接失败")
                 )
             }
+        }
+    }
+
+    /** 把节点写入实例标签，失败不影响连接 */
+    private suspend fun publishPortableTags(instance: VultrInstance, link: String?) {
+        val id = instance.id ?: return
+        val ip = instance.mainIp?.takeIf { it.isNotBlank() } ?: return
+        val apiKey = SecurePrefs.getApiKey(getApplication()) ?: return
+        val node = link?.let { PortableProfile.fromLink(it, ip) } ?: return
+        runCatching {
+            withContext(Dispatchers.IO) {
+                VultrApi.updateInstanceTags(
+                    apiKey,
+                    id,
+                    PortableProfile.mergeTags(instance.tags, node)
+                )
+            }
+        }.onSuccess {
+            addLog("已写入实例标签，可跨设备连接")
+            _state.value = _state.value.copy(portable = _state.value.portable + id)
+        }.onFailure {
+            addLog("写入实例标签失败：${it.message?.take(60) ?: "未知错误"}")
         }
     }
 
