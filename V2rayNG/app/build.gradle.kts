@@ -7,6 +7,7 @@ plugins {
 
 android {
     namespace = "com.v2ray.ang"
+    ndkVersion = "30.0.16248370"
     compileSdk {
         version = release(37) {
             minorApiLevel = 1
@@ -14,11 +15,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.v2ray.ang"
+        applicationId = "com.proxygw.vultrconsole"
         minSdk = 24
         targetSdk = 37
-        versionCode = 765
-        versionName = "2.4.5"
+        versionCode = 1
+        versionName = "1.0.0"
 
         val abiFilterList = (properties["ABI_FILTERS"] as? String)?.split(';')
         splits {
@@ -56,7 +57,6 @@ android {
     productFlavors {
         create("fdroid") {
             dimension = "distribution"
-            applicationIdSuffix = ".fdroid"
             buildConfigField("String", "DISTRIBUTION", "\"F-Droid\"")
         }
         create("playstore") {
