@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.v2ray.ang.core.CoreServiceManager
 import com.v2ray.ang.core.LauncherManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.vultr.DeployRepository
@@ -15,8 +16,8 @@ import com.v2ray.ang.vultr.VultrAccount
 import com.v2ray.ang.vultr.VultrApi
 import com.v2ray.ang.vultr.VultrDeployService
 import com.v2ray.ang.vultr.VultrInstance
-import com.v2ray.ang.vultr.VultrRegion
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,18 +29,31 @@ data class VultrUiState(
     val loading: Boolean = false,
     val account: VultrAccount? = null,
     val instances: List<VultrInstance> = emptyList(),
-    val regions: List<VultrRegion> = emptyList(),
-    val regionsLoading: Boolean = false,
+    val selectedInstanceId: String? = null,
     val mapped: Map<String, InstanceRegistry.Entry> = emptyMap(),
+    val vpnRunning: Boolean = false,
+    val autoStart: Boolean = false,
+    val remindExit: Boolean = false,
     val busyInstanceId: String? = null,
     val error: String? = null,
     val message: String? = null
-)
+) {
+    val selectedInstance: VultrInstance?
+        get() = instances.firstOrNull { it.id == selectedInstanceId }
+            ?: instances.firstOrNull()
+
+    val selectedEntry: InstanceRegistry.Entry?
+        get() = selectedInstance?.id?.let { mapped[it] }
+}
 
 class VultrViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _state = MutableStateFlow(
-        VultrUiState(hasKey = !SecurePrefs.getApiKey(application).isNullOrBlank())
+        VultrUiState(
+            hasKey = !SecurePrefs.getApiKey(application).isNullOrBlank(),
+            autoStart = SecurePrefs.getBool(application, SecurePrefs.KEY_AUTO_START),
+            remindExit = SecurePrefs.getBool(application, SecurePrefs.KEY_REMIND_EXIT)
+        )
     )
     val state: StateFlow<VultrUiState> = _state.asStateFlow()
     val deployState: StateFlow<DeployRepository.State> = DeployRepository.state
@@ -96,16 +110,59 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
                 val (account, instances) = withContext(Dispatchers.IO) {
                     VultrApi.getAccount(key) to VultrApi.getInstances(key)
                 }
+                val sorted = instances.sortedByDescending { it.dateCreated ?: "" }
+                val mapped = InstanceRegistry.all(getApplication())
+                val current = _state.value.selectedInstanceId
+                val selected = current?.takeIf { id -> sorted.any { it.id == id } }
+                    ?: sorted.firstOrNull { mapped.containsKey(it.id) }?.id
+                    ?: sorted.firstOrNull()?.id
                 _state.value = _state.value.copy(
                     loading = false,
                     hasKey = true,
                     account = account,
-                    instances = instances.sortedByDescending { it.dateCreated ?: "" },
-                    mapped = InstanceRegistry.all(getApplication())
+                    instances = sorted,
+                    mapped = mapped,
+                    selectedInstanceId = selected,
+                    vpnRunning = CoreServiceManager.isRunning()
                 )
             } catch (e: Exception) {
                 _state.value = _state.value.copy(loading = false, error = humanError(e))
             }
+        }
+    }
+
+    fun selectInstance(instanceId: String) {
+        _state.value = _state.value.copy(selectedInstanceId = instanceId)
+    }
+
+    fun createAndConnect() {
+        val context = getApplication<Application>()
+        val region = SecurePrefs.getString(context, SecurePrefs.KEY_REGION) ?: "icn"
+        try {
+            val intent = Intent(context, VultrDeployService::class.java)
+                .setAction(VultrDeployService.ACTION_START)
+                .putExtra(VultrDeployService.EXTRA_REGION, region)
+            ContextCompat.startForegroundService(context, intent)
+            _state.value = _state.value.copy(message = "正在创建并连接，请保持网络畅通")
+        } catch (e: Exception) {
+            _state.value = _state.value.copy(error = "启动部署失败：${e.message}")
+        }
+    }
+
+    /** 自动启动时优先连接已存在的本机实例，没有则新建。 */
+    fun autoConnectGuid(): String? {
+        val context = getApplication<Application>()
+        val mapped = InstanceRegistry.all(context)
+        val preferred = _state.value.selectedInstanceId?.let { mapped[it] }
+        return (preferred ?: mapped.values.firstOrNull())?.guid?.takeIf { it.isNotBlank() }
+    }
+
+    fun disconnect() {
+        LauncherManager.stopService(getApplication())
+        _state.value = _state.value.copy(vpnRunning = false, message = "已断开代理，实例仍在计费")
+        viewModelScope.launch {
+            delay(800)
+            refresh()
         }
     }
 
@@ -177,53 +234,18 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
         _state.value = VultrUiState(hasKey = false)
     }
 
+    fun setAutoStart(enabled: Boolean) {
+        SecurePrefs.putBool(getApplication(), SecurePrefs.KEY_AUTO_START, enabled)
+        _state.value = _state.value.copy(autoStart = enabled)
+    }
+
+    fun setRemindExit(enabled: Boolean) {
+        SecurePrefs.putBool(getApplication(), SecurePrefs.KEY_REMIND_EXIT, enabled)
+        _state.value = _state.value.copy(remindExit = enabled)
+    }
+
     fun clearMessages() {
         _state.value = _state.value.copy(error = null, message = null)
-    }
-
-    fun loadRegions(force: Boolean = false) {
-        if (!force && _state.value.regions.isNotEmpty()) return
-        val key = SecurePrefs.getApiKey(getApplication()) ?: return
-        viewModelScope.launch {
-            _state.value = _state.value.copy(regionsLoading = true, error = null)
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    val plans = VultrApi.getPlans(key)
-                    val regions = VultrApi.getRegions(key)
-                    val allowed = plans.firstOrNull { it.id == "vc2-1c-1gb" }
-                        ?.locations.orEmpty().toSet()
-                    regions
-                        .filter { allowed.isEmpty() || allowed.contains(it.id) }
-                        .sortedWith(
-                            compareBy<VultrRegion>(
-                                { it.continent ?: "" },
-                                { it.country ?: "" },
-                                { it.city ?: "" }
-                            )
-                        )
-                }
-                _state.value = _state.value.copy(regionsLoading = false, regions = result)
-            } catch (e: Exception) {
-                _state.value = _state.value.copy(
-                    regionsLoading = false,
-                    error = humanError(e)
-                )
-            }
-        }
-    }
-
-    fun createAndConnect(region: String) {
-        val context = getApplication<Application>()
-        SecurePrefs.putString(context, SecurePrefs.KEY_REGION, region)
-        try {
-            val intent = Intent(context, VultrDeployService::class.java)
-                .setAction(VultrDeployService.ACTION_START)
-                .putExtra(VultrDeployService.EXTRA_REGION, region)
-            ContextCompat.startForegroundService(context, intent)
-            _state.value = _state.value.copy(message = "已开始部署，请保持网络畅通")
-        } catch (e: Exception) {
-            _state.value = _state.value.copy(error = "启动部署失败：${e.message}")
-        }
     }
 
     fun cancelDeploy() {

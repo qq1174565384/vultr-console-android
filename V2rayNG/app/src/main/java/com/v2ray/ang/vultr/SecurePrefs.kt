@@ -25,6 +25,8 @@ object SecurePrefs {
     const val KEY_SSH_ID = "ssh_key_id"
     const val KEY_SSH_NAME = "ssh_key_name"
     const val KEY_REGION = "region"
+    const val KEY_AUTO_START = "auto_start"
+    const val KEY_REMIND_EXIT = "remind_exit"
 
     fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREF, Context.MODE_PRIVATE)
@@ -60,6 +62,13 @@ object SecurePrefs {
         prefs(context).edit().apply {
             if (value.isNullOrBlank()) remove(name) else putString(name, value)
         }.apply()
+    }
+
+    fun getBool(context: Context, name: String): Boolean =
+        prefs(context).getBoolean(name, false)
+
+    fun putBool(context: Context, name: String, value: Boolean) {
+        prefs(context).edit().putBoolean(name, value).apply()
     }
 
     fun clearAll(context: Context) {

@@ -11,7 +11,11 @@ import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.core.LauncherManager
 import com.v2ray.ang.handler.SettingsManager
@@ -45,6 +49,31 @@ class VultrActivity : BaseComponentActivity() {
     override fun ScreenContent() {
         val state by viewModel.state.collectAsStateWithLifecycle()
         val deploy by viewModel.deployState.collectAsStateWithLifecycle()
+        var autoTriggered by rememberSaveable { mutableStateOf(false) }
+        var exitAfterDestroy by rememberSaveable { mutableStateOf(false) }
+
+        // 启动立即创建并连接：只在进入页面后触发一次
+        LaunchedEffect(state.hasKey, state.loading, state.autoStart, deploy.running) {
+            if (autoTriggered || !state.hasKey || state.loading || deploy.running) return@LaunchedEffect
+            if (!state.autoStart) return@LaunchedEffect
+            autoTriggered = true
+            val guid = viewModel.autoConnectGuid()
+            withVpnPermission {
+                if (guid != null) {
+                    LauncherManager.startService(this@VultrActivity, guid)
+                } else {
+                    viewModel.createAndConnect()
+                }
+            }
+        }
+
+        // 销毁并退出：等销毁完成且实例清空后关闭页面
+        LaunchedEffect(exitAfterDestroy, state.loading, state.instances) {
+            if (exitAfterDestroy && !state.loading && state.instances.isEmpty()) {
+                finish()
+            }
+        }
+
         VultrScreen(
             state = state,
             deploy = deploy,
@@ -54,10 +83,17 @@ class VultrActivity : BaseComponentActivity() {
             onClearKey = viewModel::clearKey,
             onDelete = viewModel::deleteInstance,
             onDeleteAll = viewModel::deleteAllInstances,
+            onDestroyAllAndExit = {
+                exitAfterDestroy = true
+                viewModel.deleteAllInstances()
+            },
             onOpenApiPage = { openApiPage() },
             onDismissMessages = viewModel::clearMessages,
-            onLoadRegions = { viewModel.loadRegions() },
-            onCreate = { region -> withVpnPermission { viewModel.createAndConnect(region) } },
+            onCreate = { withVpnPermission { viewModel.createAndConnect() } },
+            onDisconnect = viewModel::disconnect,
+            onSelectInstance = viewModel::selectInstance,
+            onToggleAutoStart = viewModel::setAutoStart,
+            onToggleRemindExit = viewModel::setRemindExit,
             onCancelDeploy = viewModel::cancelDeploy,
             onDismissDeploy = viewModel::dismissDeploy,
             onImportLink = { link ->

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">Vultr 控制台</string>
-    <string name="vultr_entry">Vultr 云节点</string>
+    <string name="app_name" translatable="false">Vultr控制台</string>
+    <string name="vultr_entry">Vultr控制台</string>
     <string name="app_widget_name">Switch</string>
     <string name="app_tile_name">Switch</string>
     <string name="app_tile_first_use">Add a profile in the app before using this feature.</string>
@@ -15,7 +15,7 @@
     <string name="pull_down_to_refresh">Please pull down to refresh!</string>
 
     <!-- Notifications -->
-    <string name="notification_channel_service">Vultr 控制台服务</string>
+    <string name="notification_channel_service">Vultr控制台服务</string>
     <string name="notification_channel_subscription_updates">Subscription updates</string>
     <string name="notification_channel_connection_checks">Connection checks</string>
     <string name="notification_action_stop_v2ray">Stop</string>

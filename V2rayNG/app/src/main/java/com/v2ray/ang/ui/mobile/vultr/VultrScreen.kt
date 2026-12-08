@@ -4,26 +4,24 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +29,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -43,11 +42,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.v2ray.ang.vultr.DeployRepository
 import com.v2ray.ang.vultr.InstanceRegistry
 import com.v2ray.ang.vultr.VultrInstance
-import com.v2ray.ang.vultr.VultrRegion
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,10 +60,14 @@ fun VultrScreen(
     onClearKey: () -> Unit,
     onDelete: (String) -> Unit,
     onDeleteAll: () -> Unit,
+    onDestroyAllAndExit: () -> Unit,
     onOpenApiPage: () -> Unit,
     onDismissMessages: () -> Unit,
-    onLoadRegions: () -> Unit,
-    onCreate: (String) -> Unit,
+    onCreate: () -> Unit,
+    onDisconnect: () -> Unit,
+    onSelectInstance: (String) -> Unit,
+    onToggleAutoStart: (Boolean) -> Unit,
+    onToggleRemindExit: (Boolean) -> Unit,
     onCancelDeploy: () -> Unit,
     onDismissDeploy: () -> Unit,
     onImportLink: (String) -> Unit,
@@ -73,26 +76,42 @@ fun VultrScreen(
     var showKeyDialog by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
     var showDeleteAllDialog by remember { mutableStateOf(false) }
-    var showCreateDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
+    var showExitDialog by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<VultrInstance?>(null) }
+
+    BackHandler(enabled = state.remindExit && state.instances.isNotEmpty()) {
+        showExitDialog = true
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Vultr 控制台") },
+                title = {
+                    Column {
+                        Text("Vultr控制台", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "按小时计费 · 销毁即停",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                },
                 navigationIcon = {
                     TextButton(onClick = onBack) { Text("返回") }
                 },
                 actions = {
                     if (state.hasKey) {
-                        TextButton(onClick = onRefresh) { Text("刷新") }
+                        TextButton(onClick = onRefresh, enabled = !state.loading) { Text("刷新") }
                     }
                 }
             )
         }
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize()
+        ) {
             if (state.loading) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
@@ -109,43 +128,53 @@ fun VultrScreen(
                     onOpenApiPage = onOpenApiPage
                 )
             } else {
-                DeployCard(
-                    deploy = deploy,
-                    onCancel = onCancelDeploy,
-                    onDismiss = onDismissDeploy
-                )
-                AccountPanel(
-                    state = state,
-                    onCreate = {
-                        showCreateDialog = true
-                        onLoadRegions()
-                    },
-                    onImport = { showImportDialog = true },
-                    onChangeKey = { showKeyDialog = true },
-                    onClearKey = { showClearDialog = true },
-                    onDeleteAll = { showDeleteAllDialog = true }
-                )
-                InstanceList(
-                    state = state,
-                    onDelete = { pendingDelete = it },
-                    onConnect = onConnect
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    DeployCard(
+                        deploy = deploy,
+                        onCancel = onCancelDeploy,
+                        onDismiss = onDismissDeploy
+                    )
+                    AccountCard(
+                        state = state,
+                        onChangeKey = { showKeyDialog = true },
+                        onClearKey = { showClearDialog = true }
+                    )
+                    ConnectionCard(
+                        state = state,
+                        onCreate = onCreate,
+                        onDisconnect = onDisconnect,
+                        onSelectInstance = onSelectInstance,
+                        onDeleteSelected = { pendingDelete = state.selectedInstance }
+                    )
+                    AutomationCard(
+                        autoStart = state.autoStart,
+                        remindExit = state.remindExit,
+                        onAutoStart = { onToggleAutoStart(it) },
+                        onRemindExit = { onToggleRemindExit(it) }
+                    )
+                    NodeConfigCard(
+                        entry = state.selectedEntry,
+                        onConnect = onConnect,
+                        onImport = { showImportDialog = true }
+                    )
+                    InstanceSection(
+                        state = state,
+                        onDelete = { pendingDelete = it },
+                        onConnect = onConnect,
+                        onDeleteAll = { showDeleteAllDialog = true }
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
             }
         }
     }
 
-    if (showCreateDialog) {
-        CreateDialog(
-            regions = state.regions,
-            loading = state.regionsLoading,
-            onReload = onLoadRegions,
-            onDismiss = { showCreateDialog = false },
-            onCreate = { region ->
-                showCreateDialog = false
-                onCreate(region)
-            }
-        )
-    }
     if (showImportDialog) {
         ImportDialog(
             onDismiss = { showImportDialog = false },
@@ -189,6 +218,34 @@ fun VultrScreen(
             }
         )
     }
+    if (showExitDialog) {
+        AlertDialog(
+            onDismissRequest = { showExitDialog = false },
+            title = { Text("退出前销毁服务器？") },
+            text = {
+                Text(
+                    "还有 ${state.instances.size} 台实例在计费。销毁后立即停止计费，且无法恢复。"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showExitDialog = false
+                    onDestroyAllAndExit()
+                }) {
+                    Text("销毁并退出", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        showExitDialog = false
+                        onBack()
+                    }) { Text("保留并退出") }
+                    TextButton(onClick = { showExitDialog = false }) { Text("取消") }
+                }
+            }
+        )
+    }
     pendingDelete?.let { instance ->
         val id = instance.id ?: return@let
         ConfirmDialog(
@@ -218,10 +275,10 @@ private fun KeySetup(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("第一步：填写 Vultr API Key", style = MaterialTheme.typography.titleLarge)
+        Text("填写 Vultr API Key", style = MaterialTheme.typography.titleLarge)
         Text(
             "打开 Vultr 控制台 → 右上角头像 → API → Enable API，复制 Personal Access Token。\n" +
-                "每个人填自己的 Key；Key 只保存在本机系统加密存储中，不会发送到其它服务器。",
+                "每个人填自己的 Key；Key 只保存在本机加密存储中。",
             style = MaterialTheme.typography.bodyMedium
         )
         OutlinedTextField(
@@ -252,8 +309,8 @@ private fun DeployCard(
     onDismiss: () -> Unit
 ) {
     if (!deploy.running && deploy.error == null && !deploy.done) return
-    Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 when {
                     deploy.running -> "正在部署"
@@ -290,16 +347,13 @@ private fun DeployCard(
 }
 
 @Composable
-private fun AccountPanel(
+private fun AccountCard(
     state: VultrUiState,
-    onCreate: () -> Unit,
-    onImport: () -> Unit,
     onChangeKey: () -> Unit,
-    onClearKey: () -> Unit,
-    onDeleteAll: () -> Unit
+    onClearKey: () -> Unit
 ) {
-    Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -313,37 +367,17 @@ private fun AccountPanel(
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        state.account?.email ?: "-",
-                        style = MaterialTheme.typography.bodySmall
-                    )
+                    Text(state.account?.email ?: "-", style = MaterialTheme.typography.bodySmall)
                     Text(
                         "实例 ${state.instances.size} 台",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
             }
-            Text(
-                "关机不停止计费，只有销毁才停止。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onCreate, modifier = Modifier.weight(1f)) {
-                    Text("创建并连接")
-                }
-                OutlinedButton(onClick = onImport, modifier = Modifier.weight(1f)) {
-                    Text("导入链接")
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onChangeKey) { Text("更换 Key") }
                 TextButton(onClick = onClearKey) {
                     Text("清除 Key", color = MaterialTheme.colorScheme.error)
-                }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDeleteAll) {
-                    Text("销毁全部", color = MaterialTheme.colorScheme.error)
                 }
             }
         }
@@ -351,39 +385,228 @@ private fun AccountPanel(
 }
 
 @Composable
-private fun InstanceList(
+private fun ConnectionCard(
     state: VultrUiState,
-    onDelete: (VultrInstance) -> Unit,
-    onConnect: (String) -> Unit
+    onCreate: () -> Unit,
+    onDisconnect: () -> Unit,
+    onSelectInstance: (String) -> Unit,
+    onDeleteSelected: () -> Unit
 ) {
-    if (state.instances.isEmpty()) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Text("还没有实例", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
+    var expanded by remember { mutableStateOf(false) }
+    val selected = state.selectedInstance
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("连接控制", style = MaterialTheme.typography.titleMedium)
+            Text("连接实例", style = MaterialTheme.typography.labelMedium)
+            Box {
+                OutlinedButton(
+                    onClick = { expanded = true },
+                    enabled = state.instances.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        selected?.let {
+                            "${it.label ?: it.id?.take(8)} · ${it.mainIp ?: "IP 获取中"}"
+                        } ?: "暂无实例，请先创建",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text("▾")
+                }
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false }
+                ) {
+                    state.instances.forEach { instance ->
+                        val id = instance.id ?: return@forEach
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "${instance.label ?: id.take(8)} · ${instance.mainIp ?: "IP 获取中"}",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            onClick = {
+                                expanded = false
+                                onSelectInstance(id)
+                            }
+                        )
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onCreate, modifier = Modifier.weight(1f)) {
+                    Text("创建并连接")
+                }
+                if (state.vpnRunning) {
+                    OutlinedButton(onClick = onDisconnect, modifier = Modifier.weight(1f)) {
+                        Text("断开")
+                    }
+                }
+            }
+            OutlinedButton(
+                onClick = onDeleteSelected,
+                enabled = selected != null,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("销毁服务器", color = MaterialTheme.colorScheme.error)
+            }
             Text(
-                "点上面的「创建并连接」会自动创建实例、部署 Xray 并连接。",
-                style = MaterialTheme.typography.bodySmall
+                "关机不停止计费，只有销毁才停止。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
             )
         }
-        return
     }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        items(state.instances, key = { it.id ?: it.hashCode().toString() }) { instance ->
-            InstanceCard(
-                instance = instance,
-                entry = instance.id?.let { state.mapped[it] },
-                busy = state.busyInstanceId != null && state.busyInstanceId == instance.id,
-                onDelete = { onDelete(instance) },
-                onConnect = { instance.id?.let(onConnect) }
+}
+
+@Composable
+private fun AutomationCard(
+    autoStart: Boolean,
+    remindExit: Boolean,
+    onAutoStart: (Boolean) -> Unit,
+    onRemindExit: (Boolean) -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("自动化", style = MaterialTheme.typography.titleMedium)
+            SwitchRow(
+                title = "启动立即创建并连接",
+                desc = "打开 App 自动创建实例并连接",
+                checked = autoStart,
+                onCheckedChange = onAutoStart
             )
+            SwitchRow(
+                title = "退出提醒销毁服务器",
+                desc = "返回键退出时提示销毁，避免继续计费",
+                checked = remindExit,
+                onCheckedChange = onRemindExit
+            )
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    title: String,
+    desc: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                desc,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun NodeConfigCard(
+    entry: InstanceRegistry.Entry?,
+    onConnect: (String) -> Unit,
+    onImport: () -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("节点配置", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    if (expanded) "收起" else "展开",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            if (expanded) {
+                Column(
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val current = entry
+                    val link = current?.link
+                    if (current != null && !link.isNullOrBlank()) {
+                        Text("当前节点", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            link,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = {
+                                copyText(context, link, "节点链接已复制")
+                            }) { Text("复制链接") }
+                            if (current.guid.isNotBlank()) {
+                                TextButton(onClick = { onConnect(current.guid) }) { Text("连接") }
+                            }
+                        }
+                    } else {
+                        Text(
+                            "当前实例没有本机节点，创建并连接后自动生成。",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    TextButton(onClick = onImport) { Text("导入 vless 链接") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InstanceSection(
+    state: VultrUiState,
+    onDelete: (VultrInstance) -> Unit,
+    onConnect: (String) -> Unit,
+    onDeleteAll: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("云端实例", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.weight(1f))
+            if (state.instances.isNotEmpty()) {
+                TextButton(onClick = onDeleteAll) {
+                    Text("全部销毁", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+        if (state.instances.isEmpty()) {
+            Text(
+                "还没有实例。点上面的「创建并连接」会自动创建实例、部署 Xray 并连接。",
+                style = MaterialTheme.typography.bodySmall
+            )
+        } else {
+            state.instances.forEach { instance ->
+                InstanceCard(
+                    instance = instance,
+                    entry = instance.id?.let { state.mapped[it] },
+                    busy = state.busyInstanceId != null && state.busyInstanceId == instance.id,
+                    onDelete = { onDelete(instance) },
+                    onConnect = { instance.id?.let(onConnect) }
+                )
+            }
         }
     }
 }
@@ -422,9 +645,6 @@ private fun InstanceCard(
                 "${instance.mainIp ?: "IP 获取中"} · ${instance.region ?: "-"} · ${instance.plan ?: "-"}",
                 style = MaterialTheme.typography.bodySmall
             )
-            instance.dateCreated?.let {
-                Text("创建于 $it", style = MaterialTheme.typography.labelSmall)
-            }
             if (entry != null) {
                 Text(
                     "本机已有对应节点，可直接连接",
@@ -445,65 +665,14 @@ private fun InstanceCard(
                     TextButton(onClick = onConnect) { Text("连接") }
                 }
                 OutlinedButton(onClick = onDelete, enabled = !busy) {
-                    if (busy) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text("销毁", color = MaterialTheme.colorScheme.error)
-                    }
+                    Text(
+                        if (busy) "销毁中…" else "销毁",
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
             }
         }
     }
-}
-
-@Composable
-private fun CreateDialog(
-    regions: List<VultrRegion>,
-    loading: Boolean,
-    onReload: () -> Unit,
-    onDismiss: () -> Unit,
-    onCreate: (String) -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("选择机房") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    "套餐 vc2-1c-1gb（1 核 1G）+ Debian 12，按小时计费。",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                if (loading) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                    }
-                } else if (regions.isEmpty()) {
-                    Text("没有加载到机房列表，请检查网络或 Key 权限。")
-                    TextButton(onClick = onReload) { Text("重新加载") }
-                } else {
-                    LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
-                        items(regions, key = { it.id ?: it.hashCode().toString() }) { region ->
-                            val regionId = region.id
-                            TextButton(
-                                onClick = { if (regionId != null) onCreate(regionId) },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    "${region.id}  ${region.city ?: ""}, ${region.country ?: ""}"
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        }
-    )
 }
 
 @Composable
