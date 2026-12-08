@@ -1,14 +1,19 @@
 package com.v2ray.ang.ui.mobile.vultr
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.v2ray.ang.core.CoreServiceManager
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.core.LauncherManager
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.helper.MessageHelper
+import com.v2ray.ang.util.Utils
 import com.v2ray.ang.vultr.DeployRepository
 import com.v2ray.ang.vultr.InstanceRegistry
 import com.v2ray.ang.vultr.ProfileImporter
@@ -21,12 +26,14 @@ import com.v2ray.ang.vultr.VultrDeployService
 import com.v2ray.ang.vultr.VultrInstance
 import com.v2ray.ang.vultr.VultrRegion
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlin.math.abs
 
 data class VultrUiState(
@@ -83,10 +90,48 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         DeployRepository.restore(application)
+        registerServiceReceiver()
         if (_state.value.hasKey) {
             refresh()
             loadRegions()
         }
+    }
+
+    private val serviceReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.getIntExtra("key", 0)) {
+                AppConfig.MSG_STATE_RUNNING, AppConfig.MSG_STATE_START_SUCCESS ->
+                    _state.value = _state.value.copy(vpnRunning = true)
+
+                AppConfig.MSG_STATE_NOT_RUNNING, AppConfig.MSG_STATE_STOP_SUCCESS ->
+                    _state.value = _state.value.copy(vpnRunning = false)
+
+                AppConfig.MSG_STATE_START_FAILURE -> {
+                    val content = intent.getStringExtra("content").orEmpty()
+                    _state.value = _state.value.copy(
+                        vpnRunning = false,
+                        error = "VPN 启动失败：${content.ifBlank { "请确认已允许 VPN 授权" }}"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun registerServiceReceiver() {
+        runCatching {
+            ContextCompat.registerReceiver(
+                application,
+                serviceReceiver,
+                IntentFilter(AppConfig.BROADCAST_ACTION_ACTIVITY),
+                Utils.receiverFlags()
+            )
+            MessageHelper.sendMsg2Service(application, AppConfig.MSG_REGISTER_CLIENT, "")
+        }
+    }
+
+    override fun onCleared() {
+        runCatching { application.unregisterReceiver(serviceReceiver) }
+        super.onCleared()
     }
 
     fun saveKey(input: String) {
@@ -149,8 +194,12 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
                     account = account,
                     instances = sorted,
                     mapped = mapped,
-                    selectedInstanceId = selected,
-                    vpnRunning = CoreServiceManager.isRunning()
+                    selectedInstanceId = selected
+                )
+                MessageHelper.sendMsg2Service(
+                    getApplication(),
+                    AppConfig.MSG_REGISTER_CLIENT,
+                    ""
                 )
             } catch (e: Exception) {
                 _state.value = _state.value.copy(loading = false, error = humanError(e))
@@ -239,20 +288,25 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
                 if (keys.isEmpty()) {
                     throw IllegalStateException("本机没有可用的 SSH 私钥")
                 }
-                var lastError: Exception? = null
-                var link: String? = null
-                for (key in keys) {
-                    try {
-                        link = withContext(Dispatchers.IO) {
-                            SshDeployer.fetchLink(ip, key)
+                val nodeLink = try {
+                    withTimeout(60_000) {
+                        var lastError: Exception? = null
+                        var found: String? = null
+                        for (key in keys) {
+                            try {
+                                found = withContext(Dispatchers.IO) {
+                                    SshDeployer.fetchLink(ip, key)
+                                }
+                                break
+                            } catch (e: Exception) {
+                                lastError = e
+                            }
                         }
-                        break
-                    } catch (e: Exception) {
-                        lastError = e
+                        found ?: throw (lastError ?: IllegalStateException("读取不到节点配置"))
                     }
+                } catch (_: TimeoutCancellationException) {
+                    throw IllegalStateException("读取节点超时，请检查实例网络，或改用粘贴链接")
                 }
-                val nodeLink = link
-                    ?: throw (lastError ?: IllegalStateException("读取不到节点配置"))
                 val remark = "Vultr ${instance.region ?: ""} $ip"
                 val guid = withContext(Dispatchers.IO) {
                     ProfileImporter.import(context, nodeLink, remark)

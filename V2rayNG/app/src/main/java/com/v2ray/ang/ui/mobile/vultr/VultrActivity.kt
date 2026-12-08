@@ -18,10 +18,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.core.LauncherManager
 import com.v2ray.ang.handler.MmkvManager
-import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.ui.mobile.base.BaseComponentActivity
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class VultrActivity : BaseComponentActivity() {
 
@@ -48,6 +51,8 @@ class VultrActivity : BaseComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 本 App 固定使用系统 VPN 模式，避免继承成“仅代理”导致不弹授权、也连不上
+        MmkvManager.encodeSettings(AppConfig.PREF_MODE, AppConfig.VPN)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -61,6 +66,8 @@ class VultrActivity : BaseComponentActivity() {
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             pendingAction?.invoke()
+        } else {
+            Toast.makeText(this, "未授予 VPN 权限，无法建立连接", Toast.LENGTH_LONG).show()
         }
         pendingAction = null
     }
@@ -91,11 +98,27 @@ class VultrActivity : BaseComponentActivity() {
             }
             autoTriggered = true
             val guid = viewModel.autoConnectGuid()
-            withVpnPermission {
-                if (guid != null) {
-                    LauncherManager.startService(this@VultrActivity, guid)
+            if (guid != null) {
+                startTunnel(guid, state.vpnRunning)
+            } else {
+                withVpnPermission { viewModel.createAndConnect() }
+            }
+        }
+
+        // 部署结束后刷新一次，更新 VPN 与实例状态
+        LaunchedEffect(deploy.running, deploy.done) {
+            if (!deploy.running && deploy.done) {
+                delay(1500)
+                viewModel.refresh()
+                delay(5000)
+                if (viewModel.state.value.vpnRunning) {
+                    viewModel.refresh()
                 } else {
-                    viewModel.createAndConnect()
+                    Toast.makeText(
+                        this@VultrActivity,
+                        "VPN 未启动：请确认已允许 VPN 授权，并关闭其它 VPN 后重试",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
         }
@@ -164,20 +187,38 @@ class VultrActivity : BaseComponentActivity() {
             } else {
                 LauncherManager.startService(this, guid)
             }
+            lifecycleScope.launch {
+                delay(2500)
+                viewModel.refresh()
+                delay(4500)
+                if (viewModel.state.value.vpnRunning) {
+                    viewModel.refresh()
+                } else {
+                    Toast.makeText(
+                        this@VultrActivity,
+                        "VPN 未启动：请确认已允许 VPN 授权，并关闭其它 VPN 后重试",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
         }
     }
 
     private fun withVpnPermission(action: () -> Unit) {
-        if (!SettingsManager.isVpnMode()) {
-            action()
-            return
-        }
         val intent = VpnService.prepare(this)
         if (intent == null) {
             action()
         } else {
             pendingAction = action
-            vpnPermissionLauncher.launch(intent)
+            runCatching { vpnPermissionLauncher.launch(intent) }
+                .onFailure {
+                    pendingAction = null
+                    Toast.makeText(
+                        this,
+                        "无法打开 VPN 授权页面：${it.message}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
         }
     }
 
