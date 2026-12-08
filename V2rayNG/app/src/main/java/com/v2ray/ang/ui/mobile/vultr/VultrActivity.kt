@@ -110,6 +110,7 @@ class VultrActivity : BaseComponentActivity() {
             if (!deploy.running && deploy.done) {
                 delay(1500)
                 viewModel.refresh()
+                if (!deploy.connected) return@LaunchedEffect
                 delay(5000)
                 if (viewModel.state.value.vpnRunning) {
                     viewModel.refresh()
@@ -153,6 +154,7 @@ class VultrActivity : BaseComponentActivity() {
             onOpenApiPage = { openApiPage() },
             onDismissMessages = viewModel::clearMessages,
             onCreate = { withVpnPermission { viewModel.createAndConnect() } },
+            onCreateOnly = viewModel::createInstance,
             onDisconnect = viewModel::disconnect,
             onSelectInstance = viewModel::selectInstance,
             onSelectRegion = viewModel::selectRegion,

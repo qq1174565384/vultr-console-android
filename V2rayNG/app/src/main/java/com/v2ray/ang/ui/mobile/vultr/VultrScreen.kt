@@ -68,6 +68,7 @@ fun VultrScreen(
     onOpenApiPage: () -> Unit,
     onDismissMessages: () -> Unit,
     onCreate: () -> Unit,
+    onCreateOnly: () -> Unit,
     onDisconnect: () -> Unit,
     onSelectInstance: (String) -> Unit,
     onSelectRegion: (String) -> Unit,
@@ -86,17 +87,9 @@ fun VultrScreen(
     var showImportDialog by remember { mutableStateOf(false) }
     var showExitDialog by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<VultrInstance?>(null) }
-    // 需要读取节点配置的实例：弹窗提供“导入私钥 / 粘贴链接”
-    var needKeyFor by remember { mutableStateOf<String?>(null) }
-
-    val connectInstance: (String) -> Unit = { id ->
-        val mapped = state.mapped[id] != null
-        if (!mapped && !state.importedKey) {
-            needKeyFor = id
-        } else {
-            onConnectExisting(id)
-        }
-    }
+    val selectedId = state.selectedInstance?.id
+    val canConnectSelected = selectedId != null &&
+        (state.mapped[selectedId] != null || state.importedKey)
 
     BackHandler(enabled = state.remindExit && state.instances.isNotEmpty()) {
         showExitDialog = true
@@ -189,9 +182,11 @@ fun VultrScreen(
                     }
                     ConnectionCard(
                         state = state,
+                        canConnect = canConnectSelected,
                         onCreate = onCreate,
+                        onCreateOnly = onCreateOnly,
                         onConnectSelected = {
-                            state.selectedInstance?.id?.let { connectInstance(it) }
+                            selectedId?.let(onConnectExisting)
                         },
                         onDisconnect = onDisconnect,
                         onSelectInstance = onSelectInstance,
@@ -213,7 +208,7 @@ fun VultrScreen(
                     InstanceSection(
                         state = state,
                         onDelete = { pendingDelete = it },
-                        onConnect = { connectInstance(it) },
+                        onConnect = onConnectExisting,
                         onDeleteAll = { showDeleteAllDialog = true }
                     )
                     Spacer(Modifier.height(8.dp))
@@ -289,39 +284,6 @@ fun VultrScreen(
                         onExit()
                     }) { Text("保留并退出") }
                     TextButton(onClick = { showExitDialog = false }) { Text("取消") }
-                }
-            }
-        )
-    }
-    needKeyFor?.let { instanceId ->
-        AlertDialog(
-            onDismissRequest = { needKeyFor = null },
-            title = { Text("连接已有实例") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "该实例不是本机创建的，需要读取服务器上的节点配置。"
-                    )
-                    Text(
-                        "方式一：导入 Windows 控制台目录下的 vultr_proxy_key，自动读取。\n" +
-                            "方式二：从 Windows 控制台复制节点链接，粘贴导入。",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    needKeyFor = null
-                    onPickPrivateKey(instanceId)
-                }) { Text("导入私钥") }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = {
-                        needKeyFor = null
-                        showImportDialog = true
-                    }) { Text("粘贴链接") }
-                    TextButton(onClick = { needKeyFor = null }) { Text("取消") }
                 }
             }
         )
@@ -552,7 +514,9 @@ private fun ProxyStatCard(
 @Composable
 private fun ConnectionCard(
     state: VultrUiState,
+    canConnect: Boolean,
     onCreate: () -> Unit,
+    onCreateOnly: () -> Unit,
     onConnectSelected: () -> Unit,
     onDisconnect: () -> Unit,
     onSelectInstance: (String) -> Unit,
@@ -650,13 +614,24 @@ private fun ConnectionCard(
                 }
             }
 
-            Button(onClick = onCreate, modifier = Modifier.fillMaxWidth()) {
-                Text("创建并连接")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onCreate, modifier = Modifier.weight(1f)) {
+                    Text("创建并连接")
+                }
+                OutlinedButton(onClick = onCreateOnly, modifier = Modifier.weight(1f)) {
+                    Text("新建实例")
+                }
             }
+            Text(
+                "新建实例只创建并部署，不自动连接。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = onConnectSelected,
-                    enabled = selected != null && state.connectingInstanceId == null,
+                    enabled = selected != null && canConnect &&
+                        state.connectingInstanceId == null,
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
@@ -670,6 +645,13 @@ private fun ConnectionCard(
                 ) {
                     Text("只关代理")
                 }
+            }
+            if (selected != null && !canConnect) {
+                Text(
+                    "该实例没有本机节点配置，无法连接。可新建实例，或先在「节点配置」导入对应的 SSH 私钥。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             OutlinedButton(
                 onClick = onDeleteSelected,
@@ -843,15 +825,17 @@ private fun InstanceSection(
         }
         if (state.instances.isEmpty()) {
             Text(
-                "还没有实例。点上面的「创建并连接」会自动创建实例、部署 Xray 并连接。",
+                "还没有实例。点「创建并连接」会自动创建、部署并连接；点「新建实例」只创建不连接。",
                 style = MaterialTheme.typography.bodySmall
             )
         } else {
             state.instances.forEach { instance ->
+                val entry = instance.id?.let { state.mapped[it] }
                 InstanceCard(
                     state = state,
                     instance = instance,
-                    entry = instance.id?.let { state.mapped[it] },
+                    entry = entry,
+                    readable = entry != null || state.importedKey,
                     busy = state.busyInstanceId != null && state.busyInstanceId == instance.id,
                     connecting = state.connectingInstanceId != null &&
                         state.connectingInstanceId == instance.id,
@@ -868,6 +852,7 @@ private fun InstanceCard(
     state: VultrUiState,
     instance: VultrInstance,
     entry: InstanceRegistry.Entry?,
+    readable: Boolean,
     busy: Boolean,
     connecting: Boolean,
     onDelete: () -> Unit,
@@ -905,6 +890,18 @@ private fun InstanceCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
+            } else if (readable) {
+                Text(
+                    "已导入 SSH 私钥，可读取该实例的节点配置",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            } else {
+                Text(
+                    "该实例由其它端创建，本机没有对应私钥，不提供连接",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             Row(
                 horizontalArrangement = Arrangement.End,
@@ -915,11 +912,14 @@ private fun InstanceCard(
                         copyText(context, value, "节点链接已复制")
                     }) { Text("复制链接") }
                 }
-                TextButton(
-                    onClick = onConnect,
-                    enabled = instance.status == "active" && !connecting && state.connectingInstanceId == null
-                ) {
-                    Text(if (connecting) "读取中…" else "连接")
+                if (readable) {
+                    TextButton(
+                        onClick = onConnect,
+                        enabled = instance.status == "active" && !connecting &&
+                            state.connectingInstanceId == null
+                    ) {
+                        Text(if (connecting) "读取中…" else "连接")
+                    }
                 }
                 OutlinedButton(onClick = onDelete, enabled = !busy) {
                     Text(

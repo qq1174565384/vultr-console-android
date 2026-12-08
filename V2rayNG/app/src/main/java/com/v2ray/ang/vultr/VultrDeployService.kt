@@ -33,6 +33,7 @@ class VultrDeployService : Service() {
         const val ACTION_START = "com.v2ray.ang.vultr.action.START"
         const val ACTION_CANCEL = "com.v2ray.ang.vultr.action.CANCEL"
         const val EXTRA_REGION = "region"
+        const val EXTRA_CONNECT = "connect"
 
         private const val CHANNEL_ID = "vultr_deploy"
         private const val NOTIFICATION_ID = 0x56554c54
@@ -69,9 +70,10 @@ class VultrDeployService : Service() {
         val region = intent?.getStringExtra(EXTRA_REGION)
             ?: SecurePrefs.getString(this, SecurePrefs.KEY_REGION)
             ?: "icn"
+        val connect = intent?.getBooleanExtra(EXTRA_CONNECT, true) ?: true
         startForeground(NOTIFICATION_ID, buildNotification("准备部署", "正在准备"))
         DeployRepository.begin(this)
-        job = scope.launch { runDeploy(region) }
+        job = scope.launch { runDeploy(region, connect) }
         return START_NOT_STICKY
     }
 
@@ -80,7 +82,7 @@ class VultrDeployService : Service() {
         super.onDestroy()
     }
 
-    private suspend fun runDeploy(region: String) {
+    private suspend fun runDeploy(region: String, connect: Boolean) {
         val power = getSystemService(PowerManager::class.java)
         val wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vultr:deploy")
         wakeLock.acquire(45 * 60 * 1000L)
@@ -158,12 +160,18 @@ class VultrDeployService : Service() {
                 )
             )
 
-            setStep("启动 VPN", "正在连接 $ip")
-            withContext(Dispatchers.Main) {
-                LauncherManager.startService(this@VultrDeployService, guid)
+            if (connect) {
+                setStep("启动 VPN", "正在连接 $ip")
+                withContext(Dispatchers.Main) {
+                    LauncherManager.startService(this@VultrDeployService, guid)
+                }
+                DeployRepository.complete(this, guid, connected = true)
+                updateNotification("部署完成", "已连接 $ip")
+            } else {
+                setStep("创建完成", "实例已创建，可在列表中点连接")
+                DeployRepository.complete(this, guid, connected = false)
+                updateNotification("实例已创建", "可稍后在列表中连接")
             }
-            DeployRepository.complete(this, guid)
-            updateNotification("部署完成", "已连接 $ip")
         } catch (e: CancellationException) {
             DeployRepository.fail(this, "已取消部署；实例不会自动销毁，计费仍在继续")
             updateNotification("已取消", "实例未销毁，可在列表里销毁")

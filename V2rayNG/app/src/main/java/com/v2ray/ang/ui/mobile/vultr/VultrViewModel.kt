@@ -233,14 +233,30 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun createAndConnect() {
+        startDeploy(connect = true)
+    }
+
+    /** 只新建并部署实例，不自动连接 VPN */
+    fun createInstance() {
+        startDeploy(connect = false)
+    }
+
+    private fun startDeploy(connect: Boolean) {
         val context = getApplication<Application>()
         val region = _state.value.region.takeIf { it.isNotBlank() } ?: "icn"
         try {
             val intent = Intent(context, VultrDeployService::class.java)
                 .setAction(VultrDeployService.ACTION_START)
                 .putExtra(VultrDeployService.EXTRA_REGION, region)
+                .putExtra(VultrDeployService.EXTRA_CONNECT, connect)
             ContextCompat.startForegroundService(context, intent)
-            _state.value = _state.value.copy(message = "正在创建并连接，请保持网络畅通")
+            _state.value = _state.value.copy(
+                message = if (connect) {
+                    "正在创建并连接，请保持网络畅通"
+                } else {
+                    "正在新建实例，完成后可在列表中点连接"
+                }
+            )
         } catch (e: Exception) {
             _state.value = _state.value.copy(error = "启动部署失败：${e.message}")
         }

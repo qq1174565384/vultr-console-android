@@ -17,7 +17,8 @@ object DeployRepository {
         val instanceId: String? = null,
         val guid: String? = null,
         val error: String? = null,
-        val done: Boolean = false
+        val done: Boolean = false,
+        val connected: Boolean = true
     )
 
     private const val PREF_KEY = "deploy_state"
@@ -59,15 +60,16 @@ object DeployRepository {
         )
     }
 
-    fun complete(context: Context, guid: String) {
+    fun complete(context: Context, guid: String, connected: Boolean = true) {
         set(
             context,
             _state.value.copy(
                 running = false,
                 done = true,
                 guid = guid,
+                connected = connected,
                 step = "完成",
-                detail = "已导入节点并连接",
+                detail = if (connected) "已导入节点并连接" else "实例已创建，可在列表中连接",
                 error = null
             )
         )
