@@ -128,10 +128,13 @@ class VultrActivity : BaseComponentActivity() {
                 delay(5000)
                 if (viewModel.state.value.vpnRunning) {
                     viewModel.refresh()
+                } else if (deploy.guid != null) {
+                    viewModel.addLog("部署完成但 VPN 未运行，前台重试")
+                    startTunnel(deploy.guid!!, false)
                 } else {
                     Toast.makeText(
                         this@VultrActivity,
-                        "VPN 未启动：请确认已允许 VPN 授权，并关闭其它 VPN 后重试",
+                        "VPN 未启动：请在系统设置中允许本应用自启动、关联启动和后台活动后重试",
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -194,27 +197,33 @@ class VultrActivity : BaseComponentActivity() {
     }
 
     /** 启动或切换节点：已连接且实例不同时先重启内核 */
-    private fun startTunnel(guid: String, running: Boolean) {
+    private fun startTunnel(guid: String, running: Boolean, allowRetry: Boolean = true) {
         viewModel.addLog("启动节点：$guid（当前运行=$running）")
         withVpnPermission {
-            if (running && MmkvManager.getSelectServer() != guid) {
+            val ok = if (running && MmkvManager.getSelectServer() != guid) {
                 MmkvManager.setSelectServer(guid)
                 LauncherManager.restartServiceOrStart(this) {
                     LauncherManager.startService(this, guid)
                 }
+                true
             } else {
                 LauncherManager.startService(this, guid)
             }
+            viewModel.addLog(if (ok) "已提交 VPN 启动" else "VPN 启动请求失败")
             lifecycleScope.launch {
                 delay(2500)
                 viewModel.refresh()
                 delay(4500)
                 if (viewModel.state.value.vpnRunning) {
                     viewModel.refresh()
+                } else if (allowRetry) {
+                    viewModel.addLog("VPN 未运行，前台重试一次")
+                    startTunnel(guid, false, allowRetry = false)
                 } else {
+                    viewModel.addLog("VPN 仍未启动，请检查荣耀应用启动管理/后台活动权限")
                     Toast.makeText(
                         this@VultrActivity,
-                        "VPN 未启动：请确认已允许 VPN 授权，并关闭其它 VPN 后重试",
+                        "VPN 仍未启动：请在系统设置中允许本应用自启动、关联启动和后台活动后重试",
                         Toast.LENGTH_LONG
                     ).show()
                 }

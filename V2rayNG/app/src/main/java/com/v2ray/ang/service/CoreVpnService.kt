@@ -88,7 +88,18 @@ class CoreVpnService : VpnService(), ServiceControl {
             return START_NOT_STICKY
         }
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service command received, systemVpnStart=$isSystemVpnStart")
-        if (!setupVpnService()) {
+        val setupOk = try {
+            setupVpnService()
+        } catch (e: Throwable) {
+            LogUtil.e(AppConfig.TAG, "StartCore-VPN: Setup exception", e)
+            MessageHelper.sendMsg2UI(
+                this,
+                AppConfig.MSG_STATE_START_FAILURE,
+                "VPN 初始化异常：${e.javaClass.simpleName} ${e.message.orEmpty().take(80)}"
+            )
+            false
+        }
+        if (!setupOk) {
             unlockStart()
             // Stop service if setup fails to avoid infinite restart loops (START_STICKY)
             stopSelf()
@@ -109,6 +120,7 @@ class CoreVpnService : VpnService(), ServiceControl {
         }
         if (!CoreServiceManager.startCoreLoop(mInterface)) {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to start core loop")
+            MessageHelper.sendMsg2UI(this, AppConfig.MSG_STATE_START_FAILURE, "VPN 内核启动失败")
             stopAllService()
             return
         }
