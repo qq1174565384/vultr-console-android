@@ -34,6 +34,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 
 data class VultrUiState(
@@ -52,6 +55,8 @@ data class VultrUiState(
     val importedKey: Boolean = false,
     val connectingInstanceId: String? = null,
     val pendingConnectGuid: String? = null,
+    val vpnGranted: Boolean? = null,
+    val logs: List<String> = emptyList(),
     val busyInstanceId: String? = null,
     val error: String? = null,
     val message: String? = null
@@ -99,12 +104,16 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
 
     private val serviceReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            when (intent?.getIntExtra("key", 0)) {
-                AppConfig.MSG_STATE_RUNNING, AppConfig.MSG_STATE_START_SUCCESS ->
+            when (val key = intent?.getIntExtra("key", 0)) {
+                AppConfig.MSG_STATE_RUNNING, AppConfig.MSG_STATE_START_SUCCESS -> {
                     _state.value = _state.value.copy(vpnRunning = true)
+                    addLog("VPN 服务：已运行")
+                }
 
-                AppConfig.MSG_STATE_NOT_RUNNING, AppConfig.MSG_STATE_STOP_SUCCESS ->
+                AppConfig.MSG_STATE_NOT_RUNNING, AppConfig.MSG_STATE_STOP_SUCCESS -> {
                     _state.value = _state.value.copy(vpnRunning = false)
+                    addLog("VPN 服务：已停止")
+                }
 
                 AppConfig.MSG_STATE_START_FAILURE -> {
                     val content = intent.getStringExtra("content").orEmpty()
@@ -112,9 +121,24 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
                         vpnRunning = false,
                         error = "VPN 启动失败：${content.ifBlank { "请确认已允许 VPN 授权" }}"
                     )
+                    addLog("VPN 启动失败：$content")
                 }
+
+                else -> addLog("VPN 服务消息：key=$key")
             }
         }
+    }
+
+    fun addLog(text: String) {
+        val line = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) + " " + text
+        _state.value = _state.value.copy(
+            logs = (_state.value.logs + line).takeLast(50)
+        )
+    }
+
+    fun setVpnGranted(granted: Boolean) {
+        _state.value = _state.value.copy(vpnGranted = granted)
+        addLog(if (granted) "VPN 授权：已授权" else "VPN 授权：未授权")
     }
 
     private fun registerServiceReceiver() {
@@ -250,6 +274,7 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
                 .putExtra(VultrDeployService.EXTRA_REGION, region)
                 .putExtra(VultrDeployService.EXTRA_CONNECT, connect)
             ContextCompat.startForegroundService(context, intent)
+            addLog("部署：开始 connect=$connect region=$region")
             _state.value = _state.value.copy(
                 message = if (connect) {
                     "正在创建并连接，请保持网络畅通"
@@ -274,6 +299,7 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
             it.isNotBlank() && MmkvManager.decodeServerConfig(it) != null
         }
         if (localGuid != null) {
+            addLog("连接：使用本机已有节点 $localGuid")
             _state.value = _state.value.copy(
                 pendingConnectGuid = localGuid,
                 error = null,
@@ -305,6 +331,7 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
                 if (keys.isEmpty()) {
                     throw IllegalStateException("本机没有可用的 SSH 私钥")
                 }
+                addLog("连接：读取 $ip，可用私钥 ${keys.size} 个")
                 val nodeLink = try {
                     withTimeout(60_000) {
                         var lastError: Exception? = null
@@ -339,6 +366,7 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
                         link = nodeLink
                     )
                 )
+                addLog("连接：节点读取成功")
                 _state.value = _state.value.copy(
                     connectingInstanceId = null,
                     mapped = InstanceRegistry.all(context),
@@ -346,6 +374,7 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
                     message = "已读取节点，正在连接"
                 )
             } catch (e: Exception) {
+                addLog("连接失败：${e.message?.take(80) ?: "SSH 连接失败"}")
                 _state.value = _state.value.copy(
                     connectingInstanceId = null,
                     error = "无法读取该实例的节点：请导入 Windows 私钥（vultr_proxy_key），或改用粘贴 vless 链接。\n" +

@@ -78,6 +78,7 @@ fun VultrScreen(
     onImportLink: (String) -> Unit,
     onPickPrivateKey: (String?) -> Unit,
     onClearImportedKey: () -> Unit,
+    onRequestVpn: () -> Unit,
     onCancelDeploy: () -> Unit,
     onDismissDeploy: () -> Unit
 ) {
@@ -211,6 +212,7 @@ fun VultrScreen(
                         onConnect = onConnectExisting,
                         onDeleteAll = { showDeleteAllDialog = true }
                     )
+                    DiagnosticCard(state = state, onRequestVpn = onRequestVpn)
                     Spacer(Modifier.height(8.dp))
                 }
             }
@@ -1057,6 +1059,48 @@ private fun ConfirmDialog(
 }
 
 private fun money(value: Double): String = "$" + String.format(Locale.US, "%.2f", value)
+
+@Composable
+private fun DiagnosticCard(state: VultrUiState, onRequestVpn: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("诊断日志", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) "收起" else "展开")
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    when (state.vpnGranted) {
+                        true -> "VPN 授权：已授权"
+                        false -> "VPN 授权：未授权"
+                        null -> "VPN 授权：未知"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = onRequestVpn) { Text("请求授权") }
+            }
+            if (expanded) {
+                Text(
+                    state.logs.ifEmpty { listOf("暂无日志") }.joinToString("\n"),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (state.logs.isNotEmpty()) {
+                    TextButton(onClick = {
+                        copyText(context, state.logs.joinToString("\n"), "诊断日志已复制")
+                    }) { Text("复制日志") }
+                }
+            }
+        }
+    }
+}
 
 private val CITY_CN = mapOf(
     "Johannesburg" to "约翰内斯堡", "Tel Aviv" to "特拉维夫", "Bangalore" to "班加罗尔",

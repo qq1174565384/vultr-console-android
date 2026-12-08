@@ -30,6 +30,7 @@ class VultrActivity : BaseComponentActivity() {
 
     private val viewModel: VultrViewModel by viewModels()
     private var pendingAction: (() -> Unit)? = null
+    private var permissionRequestInFlight = false
     private var pendingImportInstance: String? = null
 
     private val keyPicker = registerForActivityResult(
@@ -53,6 +54,8 @@ class VultrActivity : BaseComponentActivity() {
         super.onCreate(savedInstanceState)
         // 本 App 固定使用系统 VPN 模式，避免继承成“仅代理”导致不弹授权、也连不上
         MmkvManager.encodeSettings(AppConfig.PREF_MODE, AppConfig.VPN)
+        viewModel.addLog("App 启动：已切换为 VPN 模式")
+        viewModel.setVpnGranted(VpnService.prepare(this) == null)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -64,9 +67,12 @@ class VultrActivity : BaseComponentActivity() {
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        permissionRequestInFlight = false
         if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.setVpnGranted(true)
             pendingAction?.invoke()
         } else {
+            viewModel.setVpnGranted(false)
             Toast.makeText(this, "未授予 VPN 权限，无法建立连接", Toast.LENGTH_LONG).show()
         }
         pendingAction = null
@@ -78,6 +84,14 @@ class VultrActivity : BaseComponentActivity() {
         val deploy by viewModel.deployState.collectAsStateWithLifecycle()
         var autoTriggered by rememberSaveable { mutableStateOf(false) }
         var exitAfterDestroy by rememberSaveable { mutableStateOf(false) }
+
+        // 进入页面主动申请 VPN 授权（已授权时不会弹窗；自动启动时交给自动启动流程）
+        LaunchedEffect(state.autoStart) {
+            if (!state.autoStart && VpnService.prepare(this@VultrActivity) != null) {
+                viewModel.addLog("启动时未授权，主动请求 VPN 授权")
+                withVpnPermission { }
+            }
+        }
 
         // 启动立即创建并连接：App 启动进入控制台后触发一次
         LaunchedEffect(
@@ -173,6 +187,7 @@ class VultrActivity : BaseComponentActivity() {
                 keyPicker.launch(arrayOf("*/*"))
             },
             onClearImportedKey = viewModel::clearImportedKey,
+            onRequestVpn = { withVpnPermission { } },
             onCancelDeploy = viewModel::cancelDeploy,
             onDismissDeploy = viewModel::dismissDeploy
         )
@@ -180,6 +195,7 @@ class VultrActivity : BaseComponentActivity() {
 
     /** 启动或切换节点：已连接且实例不同时先重启内核 */
     private fun startTunnel(guid: String, running: Boolean) {
+        viewModel.addLog("启动节点：$guid（当前运行=$running）")
         withVpnPermission {
             if (running && MmkvManager.getSelectServer() != guid) {
                 MmkvManager.setSelectServer(guid)
@@ -207,14 +223,23 @@ class VultrActivity : BaseComponentActivity() {
     }
 
     private fun withVpnPermission(action: () -> Unit) {
+        if (permissionRequestInFlight) {
+            viewModel.addLog("VPN 授权弹窗已打开，忽略重复请求")
+            return
+        }
         val intent = VpnService.prepare(this)
+        viewModel.setVpnGranted(intent == null)
         if (intent == null) {
             action()
         } else {
+            viewModel.addLog("打开系统 VPN 授权弹窗")
+            permissionRequestInFlight = true
             pendingAction = action
             runCatching { vpnPermissionLauncher.launch(intent) }
                 .onFailure {
+                    permissionRequestInFlight = false
                     pendingAction = null
+                    viewModel.addLog("无法打开授权页面：${it.message}")
                     Toast.makeText(
                         this,
                         "无法打开 VPN 授权页面：${it.message}",
