@@ -18,8 +18,8 @@ android {
         applicationId = "com.proxygw.vultrconsole"
         minSdk = 24
         targetSdk = 37
-        versionCode = 11
-        versionName = "1.1.7"
+        versionCode = 12
+        versionName = "1.1.8"
 
         val abiFilterList = (properties["ABI_FILTERS"] as? String)?.split(';')
         splits {

@@ -40,7 +40,22 @@ class CoreVpnService : VpnService(), ServiceControl {
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service created")
         val policy = StrictMode.ThreadPolicy.Builder().permitAll().build()
         StrictMode.setThreadPolicy(policy)
-        CoreServiceManager.serviceControl = SoftReference(this)
+        try {
+            CoreServiceManager.serviceControl = SoftReference(this)
+            MessageHelper.sendMsg2UI(
+                this,
+                AppConfig.MSG_STATE_START_PROGRESS,
+                "VPN 服务进程已创建（pid ${android.os.Process.myPid()}）"
+            )
+        } catch (e: Throwable) {
+            LogUtil.e(AppConfig.TAG, "StartCore-VPN: Core env init failed", e)
+            MessageHelper.sendMsg2UI(
+                this,
+                AppConfig.MSG_STATE_START_FAILURE,
+                "内核环境初始化失败：${e.javaClass.simpleName} ${e.message.orEmpty().take(60)}"
+            )
+            stopSelf()
+        }
     }
 
     override fun onRevoke() {
@@ -76,7 +91,18 @@ class CoreVpnService : VpnService(), ServiceControl {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        NotificationManager.ensureForeground()
+        try {
+            NotificationManager.ensureForeground()
+        } catch (e: Throwable) {
+            LogUtil.e(AppConfig.TAG, "StartCore-VPN: ensureForeground failed", e)
+            MessageHelper.sendMsg2UI(
+                this,
+                AppConfig.MSG_STATE_START_FAILURE,
+                "前台服务通知失败：${e.javaClass.simpleName} ${e.message.orEmpty().take(60)}"
+            )
+            stopSelf()
+            return START_NOT_STICKY
+        }
         // Always-on VPN restarts from OS deliver intent.action == SERVICE_INTERFACE or null intent.
         // Reset any stuck start lock left by a killed process to allow setupVpnService() to run.
         val isSystemVpnStart = intent == null || intent.action == SERVICE_INTERFACE
@@ -116,6 +142,7 @@ class CoreVpnService : VpnService(), ServiceControl {
     override fun startService() {
         if (!::mInterface.isInitialized) {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Interface not initialized")
+            MessageHelper.sendMsg2UI(this, AppConfig.MSG_STATE_START_FAILURE, "VPN 接口未初始化")
             return
         }
         if (!CoreServiceManager.startCoreLoop(mInterface)) {
@@ -157,6 +184,11 @@ class CoreVpnService : VpnService(), ServiceControl {
             MessageHelper.sendMsg2UI(this, AppConfig.MSG_STATE_START_FAILURE, "VPN 权限未授予")
             return false
         }
+        MessageHelper.sendMsg2UI(
+            this,
+            AppConfig.MSG_STATE_START_PROGRESS,
+            "VPN 授权有效，正在创建接口"
+        )
 
         if (configureVpnService() != true) {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Configuration failed")
@@ -167,6 +199,11 @@ class CoreVpnService : VpnService(), ServiceControl {
             )
             return false
         }
+        MessageHelper.sendMsg2UI(
+            this,
+            AppConfig.MSG_STATE_START_PROGRESS,
+            "VPN 接口已创建，正在启动内核"
+        )
 
         runTun2socks()
         return true

@@ -79,6 +79,7 @@ fun VultrScreen(
     onPickPrivateKey: (String?) -> Unit,
     onClearImportedKey: () -> Unit,
     onRequestVpn: () -> Unit,
+    onOpenStockUi: () -> Unit,
     onCancelDeploy: () -> Unit,
     onDismissDeploy: () -> Unit
 ) {
@@ -212,7 +213,11 @@ fun VultrScreen(
                         onConnect = onConnectExisting,
                         onDeleteAll = { showDeleteAllDialog = true }
                     )
-                    DiagnosticCard(state = state, onRequestVpn = onRequestVpn)
+                    DiagnosticCard(
+                        state = state,
+                        onRequestVpn = onRequestVpn,
+                        onOpenStockUi = onOpenStockUi
+                    )
                     Spacer(Modifier.height(8.dp))
                 }
             }
@@ -1061,7 +1066,11 @@ private fun ConfirmDialog(
 private fun money(value: Double): String = "$" + String.format(Locale.US, "%.2f", value)
 
 @Composable
-private fun DiagnosticCard(state: VultrUiState, onRequestVpn: () -> Unit) {
+private fun DiagnosticCard(
+    state: VultrUiState,
+    onRequestVpn: () -> Unit,
+    onOpenStockUi: () -> Unit
+) {
     var expanded by remember { mutableStateOf(false) }
     val context = LocalContext.current
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -1087,6 +1096,7 @@ private fun DiagnosticCard(state: VultrUiState, onRequestVpn: () -> Unit) {
                 )
                 TextButton(onClick = onRequestVpn) { Text("请求授权") }
             }
+            TextButton(onClick = onOpenStockUi) { Text("打开标准 v2rayNG 界面（对照测试）") }
             if (expanded) {
                 Text(
                     state.logs.ifEmpty { listOf("暂无日志") }.joinToString("\n"),

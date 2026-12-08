@@ -2,6 +2,7 @@ package com.v2ray.ang.ui.mobile.vultr
 
 import android.Manifest
 import android.app.Activity
+import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -20,13 +21,17 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.core.LauncherManager
+import com.v2ray.ang.enums.PermissionType
 import com.v2ray.ang.handler.MmkvManager
-import com.v2ray.ang.ui.mobile.base.BaseComponentActivity
+import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.ui.mobile.base.HelperBaseComponentActivity
+import com.v2ray.ang.ui.mobile.main.MainActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-class VultrActivity : BaseComponentActivity() {
+class VultrActivity : HelperBaseComponentActivity() {
 
     private val viewModel: VultrViewModel by viewModels()
     private var pendingAction: (() -> Unit)? = null
@@ -52,10 +57,13 @@ class VultrActivity : BaseComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 与官方 MainActivity 保持一致：初始化 geo 资源
+        SettingsManager.initAssets(this, assets)
         // 本 App 固定使用系统 VPN 模式，避免继承成“仅代理”导致不弹授权、也连不上
         MmkvManager.encodeSettings(AppConfig.PREF_MODE, AppConfig.VPN)
         viewModel.addLog("App 启动：已切换为 VPN 模式")
         viewModel.setVpnGranted(VpnService.prepare(this) == null)
+        logEnvironment()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -191,6 +199,7 @@ class VultrActivity : BaseComponentActivity() {
             },
             onClearImportedKey = viewModel::clearImportedKey,
             onRequestVpn = { withVpnPermission { } },
+            onOpenStockUi = { openStockUi() },
             onCancelDeploy = viewModel::cancelDeploy,
             onDismissDeploy = viewModel::dismissDeploy
         )
@@ -198,7 +207,23 @@ class VultrActivity : BaseComponentActivity() {
 
     /** 启动或切换节点：已连接且实例不同时先重启内核 */
     private fun startTunnel(guid: String, running: Boolean, allowRetry: Boolean = true) {
+        val config = MmkvManager.decodeServerConfig(guid)
+        if (config == null) {
+            viewModel.addLog("节点配置不存在：$guid")
+            Toast.makeText(this, "节点配置不存在，请重新导入链接", Toast.LENGTH_LONG).show()
+            return
+        }
+        viewModel.addLog(
+            "节点：${config.remarks} / ${config.configType} / ${config.server}:${config.serverPort}" +
+                " / ${config.network} / ${config.security}" +
+                (config.flow?.let { " / flow=$it" } ?: "") +
+                " / 公钥=${if (config.publicKey.isNullOrBlank()) "无" else "有"}"
+        )
         viewModel.addLog("启动节点：$guid（当前运行=$running）")
+        // Android 17+ 本地网络权限；官方 MainActivity 在启动 VPN 前触发，未授权不影响提交
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+            checkAndRequestPermission(PermissionType.ACCESS_LOCAL_NETWORK) {}
+        }
         withVpnPermission {
             val ok = if (running && MmkvManager.getSelectServer() != guid) {
                 MmkvManager.setSelectServer(guid)
@@ -256,6 +281,38 @@ class VultrActivity : BaseComponentActivity() {
                     ).show()
                 }
         }
+    }
+
+    /** 打开官方 v2rayNG 界面，用同一节点做对照测试 */
+    private fun openStockUi() {
+        runCatching {
+            startActivity(Intent(this, MainActivity::class.java))
+        }.onFailure {
+            viewModel.addLog("打开标准界面失败：${it.message}")
+        }
+        viewModel.addLog("已打开标准 v2rayNG 界面（对照测试）")
+    }
+
+    private fun logEnvironment() {
+        val processName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            Application.getProcessName()
+        } else {
+            "unknown"
+        }
+        viewModel.addLog(
+            "环境：API ${Build.VERSION.SDK_INT} / 包 ${BuildConfig.APPLICATION_ID}" +
+                " / 进程 $processName(pid ${android.os.Process.myPid()})" +
+                " / 模式=${MmkvManager.decodeSettingsString(AppConfig.PREF_MODE)}"
+        )
+        val selected = MmkvManager.getSelectServer()
+        val config = selected?.let { MmkvManager.decodeServerConfig(it) }
+        viewModel.addLog(
+            if (config == null) {
+                "当前选中节点：无（$selected）"
+            } else {
+                "当前选中节点：${config.remarks} / ${config.configType} / ${config.server}:${config.serverPort}"
+            }
+        )
     }
 
     private fun openApiPage() {

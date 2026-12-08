@@ -162,11 +162,16 @@ class VultrDeployService : Service() {
 
             if (connect) {
                 setStep("启动 VPN", "正在连接 $ip")
-                withContext(Dispatchers.Main) {
-                    LauncherManager.startService(this@VultrDeployService, guid)
+                val startOk = withContext(Dispatchers.Main) {
+                    runCatching {
+                        LauncherManager.startService(this@VultrDeployService, guid)
+                    }.getOrElse { false }
                 }
                 DeployRepository.complete(this, guid, connected = true)
-                updateNotification("部署完成", "已连接 $ip")
+                updateNotification(
+                    if (startOk) "部署完成" else "部署完成，VPN 未启动",
+                    if (startOk) "已连接 $ip" else "请在 App 内点「只开代理」"
+                )
             } else {
                 setStep("创建完成", "实例已创建，可在列表中点连接")
                 DeployRepository.complete(this, guid, connected = false)

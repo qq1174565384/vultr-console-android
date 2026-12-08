@@ -48,6 +48,11 @@ object LauncherManager {
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "LauncherManager: ${e.message}", e)
             context.toast(e.message ?: e.javaClass.simpleName)
+            MessageHelper.sendMsg2UI(
+                context,
+                AppConfig.MSG_STATE_START_FAILURE,
+                "提交启动失败：${e.message ?: e.javaClass.simpleName}"
+            )
             return false
         }
         return true

@@ -124,6 +124,10 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
                     addLog("VPN 启动失败：$content")
                 }
 
+                AppConfig.MSG_STATE_START_PROGRESS -> {
+                    addLog(intent.getStringExtra("content").orEmpty())
+                }
+
                 else -> addLog("VPN 服务消息：key=$key")
             }
         }
