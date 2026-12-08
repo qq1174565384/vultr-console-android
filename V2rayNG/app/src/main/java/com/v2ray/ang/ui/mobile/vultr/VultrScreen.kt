@@ -97,7 +97,13 @@ fun VultrScreen(
                     }
                 },
                 navigationIcon = {
-                    TextButton(onClick = onBack) { Text("返回") }
+                    TextButton(onClick = {
+                        if (state.remindExit && state.instances.isNotEmpty()) {
+                            showExitDialog = true
+                        } else {
+                            onBack()
+                        }
+                    }) { Text("返回") }
                 },
                 actions = {
                     if (state.hasKey) {

@@ -53,9 +53,22 @@ class VultrActivity : BaseComponentActivity() {
         var exitAfterDestroy by rememberSaveable { mutableStateOf(false) }
 
         // 启动立即创建并连接：只在进入页面后触发一次
-        LaunchedEffect(state.hasKey, state.loading, state.autoStart, deploy.running) {
-            if (autoTriggered || !state.hasKey || state.loading || deploy.running) return@LaunchedEffect
-            if (!state.autoStart) return@LaunchedEffect
+        LaunchedEffect(
+            state.hasKey,
+            state.loading,
+            state.autoStart,
+            state.vpnRunning,
+            deploy.running
+        ) {
+            if (autoTriggered || !state.hasKey || state.loading) return@LaunchedEffect
+            if (deploy.running || state.vpnRunning) {
+                autoTriggered = true
+                return@LaunchedEffect
+            }
+            if (!state.autoStart) {
+                autoTriggered = true
+                return@LaunchedEffect
+            }
             autoTriggered = true
             val guid = viewModel.autoConnectGuid()
             withVpnPermission {
