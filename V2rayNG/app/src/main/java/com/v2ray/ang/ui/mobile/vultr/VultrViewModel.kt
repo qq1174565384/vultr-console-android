@@ -118,19 +118,20 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun registerServiceReceiver() {
+        val context = getApplication<Application>()
         runCatching {
             ContextCompat.registerReceiver(
-                application,
+                context,
                 serviceReceiver,
                 IntentFilter(AppConfig.BROADCAST_ACTION_ACTIVITY),
                 Utils.receiverFlags()
             )
-            MessageHelper.sendMsg2Service(application, AppConfig.MSG_REGISTER_CLIENT, "")
+            MessageHelper.sendMsg2Service(context, AppConfig.MSG_REGISTER_CLIENT, "")
         }
     }
 
     override fun onCleared() {
-        runCatching { application.unregisterReceiver(serviceReceiver) }
+        runCatching { getApplication<Application>().unregisterReceiver(serviceReceiver) }
         super.onCleared()
     }
 
