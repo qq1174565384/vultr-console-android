@@ -555,8 +555,9 @@ private fun NodeConfigCard(
                             TextButton(onClick = {
                                 copyText(context, link, "节点链接已复制")
                             }) { Text("复制链接") }
-                            if (current.guid.isNotBlank()) {
-                                TextButton(onClick = { onConnect(current.guid) }) { Text("连接") }
+                            val guid = current.guid
+                            if (!guid.isNullOrBlank()) {
+                                TextButton(onClick = { onConnect(guid) }) { Text("连接") }
                             }
                         }
                     } else {
