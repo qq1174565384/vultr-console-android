@@ -52,11 +52,19 @@ class VultrDeployService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CANCEL) {
             DeployRepository.requestCancel()
+            if (job?.isActive != true) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            startForeground(NOTIFICATION_ID, buildNotification("正在取消", "等待当前步骤结束"))
             updateNotification("正在取消", "等待当前步骤结束")
             return START_NOT_STICKY
         }
 
-        if (job?.isActive == true) return START_NOT_STICKY
+        if (job?.isActive == true) {
+            startForeground(NOTIFICATION_ID, buildNotification("部署中", "已有部署正在进行"))
+            return START_NOT_STICKY
+        }
 
         val region = intent?.getStringExtra(EXTRA_REGION)
             ?: SecurePrefs.getString(this, SecurePrefs.KEY_REGION)
