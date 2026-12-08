@@ -56,7 +56,7 @@ object SshKeyManager {
 
     private fun derivePublicKey(privateKey: String, comment: String): String {
         val jsch = JSch()
-        val pair = KeyPair.load(jsch, privateKey.toByteArray())
+        val pair = KeyPair.load(jsch, privateKey.toByteArray(), null)
         val blob = pair.publicKeyBlob
         pair.dispose()
         return "ssh-rsa " + Base64.encodeToString(blob, Base64.NO_WRAP) + " " + comment
