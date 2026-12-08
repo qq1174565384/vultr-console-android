@@ -1058,13 +1058,32 @@ private fun ConfirmDialog(
 
 private fun money(value: Double): String = "$" + String.format(Locale.US, "%.2f", value)
 
+private val CITY_CN = mapOf(
+    "Johannesburg" to "约翰内斯堡", "Tel Aviv" to "特拉维夫", "Bangalore" to "班加罗尔",
+    "Delhi NCR" to "德里", "Mumbai" to "孟买", "Osaka" to "大阪", "Tokyo" to "东京",
+    "Seoul" to "首尔", "Singapore" to "新加坡", "Melbourne" to "墨尔本", "Sydney" to "悉尼",
+    "Frankfurt" to "法兰克福", "Madrid" to "马德里", "Paris" to "巴黎", "London" to "伦敦",
+    "Manchester" to "曼彻斯特", "Amsterdam" to "阿姆斯特丹", "Warsaw" to "华沙",
+    "Stockholm" to "斯德哥尔摩", "Toronto" to "多伦多", "Mexico City" to "墨西哥城",
+    "Atlanta" to "亚特兰大", "Chicago" to "芝加哥", "Dallas" to "达拉斯",
+    "Los Angeles" to "洛杉矶", "Miami" to "迈阿密", "New Jersey" to "新泽西",
+    "Seattle" to "西雅图", "Silicon Valley" to "硅谷", "São Paulo" to "圣保罗",
+    "Santiago" to "圣地亚哥"
+)
+
+private val COUNTRY_CN = mapOf(
+    "ZA" to "南非", "IL" to "以色列", "IN" to "印度", "JP" to "日本", "KR" to "韩国",
+    "SG" to "新加坡", "AU" to "澳大利亚", "DE" to "德国", "ES" to "西班牙", "FR" to "法国",
+    "GB" to "英国", "NL" to "荷兰", "PL" to "波兰", "SE" to "瑞典", "CA" to "加拿大",
+    "MX" to "墨西哥", "US" to "美国", "BR" to "巴西", "CL" to "智利"
+)
+
 private fun regionName(state: VultrUiState, regionId: String?): String {
     if (regionId.isNullOrBlank()) return "—"
     val region = state.regions.firstOrNull { it.id == regionId }
-    val text = listOfNotNull(
-        region?.country?.takeIf { it.isNotBlank() },
-        region?.city?.takeIf { it.isNotBlank() }
-    ).joinToString(" · ")
+    val city = region?.city?.takeIf { it.isNotBlank() }?.let { CITY_CN[it] ?: it }
+    val country = region?.country?.takeIf { it.isNotBlank() }?.let { COUNTRY_CN[it] ?: it }
+    val text = listOfNotNull(city, country).joinToString(" / ")
     return if (text.isBlank()) regionId else "$text ($regionId)"
 }
 
