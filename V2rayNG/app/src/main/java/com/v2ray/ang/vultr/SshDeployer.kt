@@ -47,7 +47,7 @@ object SshDeployer {
         jsch.addIdentity("vultr", privateKeyPem.toByteArray(), null, null)
         val session = jsch.getSession("root", host, 22)
         session.setConfig("StrictHostKeyChecking", "no")
-        session.serverAliveInterval = 15000
+        session.setServerAliveInterval(15000)
         session.connect(25000)
         try {
             uploadScript(context, session)

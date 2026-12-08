@@ -195,7 +195,7 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
                     regions
                         .filter { allowed.isEmpty() || allowed.contains(it.id) }
                         .sortedWith(
-                            compareBy(
+                            compareBy<VultrRegion>(
                                 { it.continent ?: "" },
                                 { it.country ?: "" },
                                 { it.city ?: "" }
@@ -259,17 +259,17 @@ class VultrViewModel(application: Application) : AndroidViewModel(application) {
     private fun cleanupAccountData() {
         val registry = InstanceRegistry.all(getApplication())
         registry.values.forEach { entry ->
-            removeMappedProfile(entry.guid)
+            removeProfile(entry.guid)
         }
         InstanceRegistry.clear(getApplication())
     }
 
     private fun removeMappedProfile(instanceId: String) {
         val entry = InstanceRegistry.all(getApplication())[instanceId]
-        removeMappedProfile(entry?.guid)
+        removeProfile(entry?.guid)
     }
 
-    private fun removeMappedProfile(guid: String?) {
+    private fun removeProfile(guid: String?) {
         if (guid.isNullOrBlank()) return
         if (MmkvManager.getSelectServer() == guid) {
             LauncherManager.stopService(getApplication())

@@ -83,7 +83,7 @@ class VultrDeployService : Service() {
     private suspend fun runDeploy(region: String) {
         val power = getSystemService(PowerManager::class.java)
         val wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vultr:deploy")
-        wakeLock.acquire(15 * 60 * 1000L)
+        wakeLock.acquire(45 * 60 * 1000L)
         try {
             val key = SecurePrefs.getApiKey(this)
                 ?: throw IllegalStateException("未配置 Vultr API Key")
@@ -106,9 +106,11 @@ class VultrDeployService : Service() {
                 val created = withContext(Dispatchers.IO) {
                     VultrApi.createInstance(key, region, PLAN, osId, targetLabel, sshKey.sshKeyId)
                 }
-                targetId = created.id ?: throw IllegalStateException("Vultr 未返回实例 ID")
+                val createdId = created.id
+                    ?: throw IllegalStateException("Vultr 未返回实例 ID")
+                targetId = createdId
                 setStep("等待实例就绪", "通常需要 1-3 分钟")
-                val ip = withContext(Dispatchers.IO) { waitActive(key, targetId) }
+                val ip = withContext(Dispatchers.IO) { waitActive(key, createdId) }
                     ?: throw IllegalStateException("实例 10 分钟仍未就绪，请稍后再试")
                 setStep("等待 SSH", "$ip:22")
                 val sshReady = withContext(Dispatchers.IO) {
@@ -119,7 +121,7 @@ class VultrDeployService : Service() {
                 } else {
                     setStep("IP 不可用", "22 端口不通，销毁后重新创建")
                     withContext(Dispatchers.IO) {
-                        runCatching { VultrApi.deleteInstance(key, targetId) }
+                        runCatching { VultrApi.deleteInstance(key, createdId) }
                     }
                     targetId = null
                 }
